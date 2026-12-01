@@ -242,6 +242,7 @@
 
     <!-- Manual Import Modal -->
     <ManualImportModal
+      v-if="manualImportOpened"
       :is-open="showManualImportModal"
       @close="closeManualImport"
       @imported="handleImported"
@@ -251,7 +252,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
-import { normalizeLibraryImageUrl } from '@/stores/library'
+import { normalizeLibraryImageUrl, useLibraryStore } from '@/stores/library'
 import { useConfigurationStore } from '@/stores/configuration'
 import { apiService } from '@/services/api'
 import { onConnected } from '@/services/signalrEvents'
@@ -287,6 +288,7 @@ import { getPlaceholderUrl } from '@/utils/placeholder'
 
 const downloadsStore = useDownloadsStore()
 const { getProtectedImageSrc } = useProtectedImages()
+const libraryStore = useLibraryStore()
 const wantedBooks = ref<Audiobook[]>([])
 const hasSnapshot = ref(false)
 const loadError = ref('')
@@ -306,6 +308,7 @@ async function loadWantedSnapshot() {
     const books = await apiService.getWanted()
     if (disposed) return
     wantedBooks.value = books.map(normalizeLibraryImageUrl)
+    libraryStore.wantedSnapshotCount = books.length
     hasSnapshot.value = true
     loadError.value = ''
   } catch {
@@ -472,6 +475,7 @@ const showManualSearchModal = ref(false)
 const selectedAudiobook = ref<Audiobook | null>(null)
 const selectedEdition = ref<NonNullable<Audiobook['editions']>[number]>()
 const showManualImportModal = ref(false)
+const manualImportOpened = ref(false)
 
 const syncWantedLayout = async () => {
   await nextTick()
@@ -796,6 +800,7 @@ function openManualSearch(item: WantedItem) {
 }
 
 function openManualImport() {
+  manualImportOpened.value = true
   showManualImportModal.value = true
 }
 

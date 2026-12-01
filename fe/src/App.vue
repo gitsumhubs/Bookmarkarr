@@ -862,8 +862,11 @@ const closeMobileMenu = () => {
 // Reactive state for badges and counters
 const notificationCount = computed(() => recentNotifications.filter((n) => !n.dismissed).length)
 const queueItems = ref<QueueItem[]>([])
+const route = useRoute()
 const wantedCount = computed(
-  () => libraryStore.audiobooks.filter((book) => book.wanted === true).length,
+  () => route.name === 'wanted' && libraryStore.wantedSnapshotCount !== null
+    ? libraryStore.wantedSnapshotCount
+    : libraryStore.audiobooks.filter((book) => book.wanted === true).length,
 )
 const systemIssues = ref(0)
 
@@ -1000,12 +1003,17 @@ let unsubscribeFilesRemoved: (() => void) | null = null
 let unsubscribeSignalRConnected: (() => void) | null = null
 
 const syncLibrarySnapshot = async () => {
+  if (route.name === 'wanted') return
   try {
     await libraryStore.fetchLibrary()
   } catch (err) {
     logger.error('Failed to sync library snapshot:', err)
   }
 }
+
+watch(() => route.name, (name, previous) => {
+  if (previous === 'wanted' && name !== 'login' && auth.user.authenticated) void syncLibrarySnapshot()
+})
 
 // Methods for nav actions
 // Inline search is always visible in header; focus on mount if needed
@@ -1430,7 +1438,6 @@ const logout = async () => {
   }
 }
 
-const route = useRoute()
 const hideLayout = computed(() => {
   const meta = route.meta as Record<string, unknown> | undefined
   return !!(meta && meta.hideLayout)

@@ -44,6 +44,7 @@ export function normalizeLibraryImageUrl(book: Audiobook): Audiobook {
 
 export const useLibraryStore = defineStore('library', () => {
   const audiobooks = ref<Audiobook[]>([])
+  const wantedSnapshotCount = ref<number | null>(null)
   const loading = ref(false)
   const error = ref<string | null>(null)
   const selectedIds = ref<Set<number>>(new Set())
@@ -257,6 +258,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   return {
     audiobooks,
+    wantedSnapshotCount,
     loading,
     error,
     selectedIds,
