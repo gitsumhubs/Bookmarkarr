@@ -66,7 +66,9 @@ namespace Bookmarkarr.Api.Features.Prowlarr
 
             if (definitionAlreadyInstalled)
             {
-                _logger.LogInformation("Wiring up an AudioBook Bay definition that was installed by hand");
+                _logger.LogInformation("Connecting to an existing AudioBook Bay indexer");
+                // The file belongs to Prowlarr. Its actual page count cannot be verified here.
+                pages = Math.Max(pages, AudiobookBayPolicy.DefaultPagesPerSearch);
             }
             else
             {
@@ -97,27 +99,27 @@ namespace Bookmarkarr.Api.Features.Prowlarr
                 _logger.LogInformation("Wrote AudioBook Bay definition for {Pages} page(s) to {Path}", pages, definitionPath);
             }
 
-            // Prowlarr rescans the definitions directory on its own; poll rather than restart it.
-            var loaded = await WaitForDefinitionAsync(baseUrl, apiKey, ct);
-            if (!loaded)
-            {
-                return AudiobookBayPatchResult.Failed(
-                    definitionAlreadyInstalled
-                        ? $"Prowlarr did not list the definition within {DefinitionReloadTimeout.TotalSeconds:0} seconds. " +
-                          $"Check the file is at Definitions/{AudiobookBayDefinition.CustomSubdirectory}/{AudiobookBayDefinition.FileName} inside Prowlarr's config directory and readable by Prowlarr."
-                        : $"Prowlarr did not pick up the definition within {DefinitionReloadTimeout.TotalSeconds:0} seconds. " +
-                          $"The file was written to {definitionPath} — check Prowlarr can read it.");
-            }
-
             int newIndexerId;
             try
             {
-                newIndexerId = await CreateProwlarrIndexerAsync(baseUrl, apiKey, ct);
+                using var indexers = await GetJsonAsync($"{baseUrl}/api/v1/indexer", apiKey, ct);
+                var installed = indexers?.RootElement.ValueKind == JsonValueKind.Array
+                    ? indexers.RootElement.EnumerateArray()
+                        .Where(AudiobookBayImportGuard.IsCustomAudiobookBay)
+                        .FirstOrDefault(element => element.TryGetProperty("enable", out var enabled)
+                            && enabled.ValueKind == JsonValueKind.True)
+                    : default;
+                if (installed.ValueKind != JsonValueKind.Object || !installed.TryGetProperty("id", out var id)
+                    || !id.TryGetInt32(out newIndexerId))
+                {
+                    return AudiobookBayPatchResult.Failed(
+                        "Add and enable the custom definition in Prowlarr before connecting it here.");
+                }
             }
-            catch (Exception ex) when (IsTransportFailure(ex) || ex is JsonException or InvalidOperationException)
+            catch (Exception ex) when (IsTransportFailure(ex) || ex is JsonException)
             {
-                _logger.LogWarning(ex, "Could not create the patched AudioBook Bay indexer in Prowlarr");
-                return AudiobookBayPatchResult.Failed($"Prowlarr loaded the definition but rejected the new indexer: {ex.Message}");
+                _logger.LogWarning(ex, "Could not read the installed AudioBook Bay indexer in Prowlarr");
+                return AudiobookBayPatchResult.Failed("Could not load the installed indexer from Prowlarr.");
             }
 
             var indexer = await _indexerRepository.GetByIdAsync(status.IndexerId!.Value, ct);
@@ -143,6 +145,7 @@ namespace Bookmarkarr.Api.Features.Prowlarr
                     pages);
             }
 
+            indexer.AdditionalSettings = AudiobookBayPolicy.MarkProvider(indexer.AdditionalSettings);
             indexer.UpdatedAt = DateTime.UtcNow;
             await _indexerRepository.UpdateAsync(indexer, ct);
 
@@ -156,7 +159,7 @@ namespace Bookmarkarr.Api.Features.Prowlarr
             await RecordPatchStateAsync(
                 indexer.Id,
                 previousUrl,
-                newIndexerId,
+                null,
                 definitionPath,
                 pages,
                 Trimmed(definitionsDirectoryOverride),
@@ -328,43 +331,28 @@ namespace Bookmarkarr.Api.Features.Prowlarr
         /// </remarks>
         public async Task<AudiobookBaySearchProbe> ProbeSearchAsync(string? query, CancellationToken ct = default)
         {
-            const string DefaultQuery = "the";
-            var term = Trimmed(query) ?? DefaultQuery;
-
-            var diagnostics = await GetDiagnosticsAsync(ct);
-            if (diagnostics.ProwlarrIndexerId == null)
+            var term = Trimmed(query);
+            if (term == null)
             {
-                return new AudiobookBaySearchProbe(false, 0, term, "No AudioBook Bay indexer to search through yet.");
+                return new AudiobookBaySearchProbe(false, 0, string.Empty, "Enter a specific title to test.");
             }
 
-            var connection = await _configurationService.GetProwlarrImportSettingsAsync(includeSecret: true);
-            var baseUrl = ProwlarrImportUrlPlanner.BuildBaseUrl(connection.Url, connection.Port);
+            var diagnostics = await GetDiagnosticsAsync(ct);
+            var indexer = diagnostics.IndexerId is { } id ? await _indexerRepository.GetByIdAsync(id, ct) : null;
+            if (indexer == null || _searchWorkflow == null)
+            {
+                return new AudiobookBaySearchProbe(false, 0, term, "Import the AudioBook Bay indexer before searching.");
+            }
 
             try
             {
-                using var results = await GetJsonAsync(
-                    $"{baseUrl}/api/v1/search?query={Uri.EscapeDataString(term)}&indexerIds={diagnostics.ProwlarrIndexerId.Value}&type=search",
-                    connection.ApiKey!,
-                    ct);
-
-                if (results == null || results.RootElement.ValueKind != JsonValueKind.Array)
-                {
-                    return new AudiobookBaySearchProbe(false, 0, term, "Prowlarr did not return a result list.");
-                }
-
-                var count = results.RootElement.GetArrayLength();
-                return new AudiobookBaySearchProbe(
-                    true,
-                    count,
-                    term,
-                    count == 0
-                        ? "Prowlarr searched and found nothing. If the site is up, this is what a stock Prowlarr looks like: AudioBook Bay 404s its User-Agent. Use a fork that substitutes one, such as prowlarr-abb."
-                        : null);
+                var results = await _searchWorkflow.SearchIndexerOnceAsync(indexer, term);
+                return new AudiobookBaySearchProbe(true, results.Count, term,
+                    results.Count == 0 ? "The indexer returned no matching releases. Check Prowlarr health for upstream errors." : null);
             }
-            catch (Exception ex) when (IsTransportFailure(ex) || ex is JsonException)
+            catch (IndexerUnavailableException exception)
             {
-                _logger.LogWarning(ex, "AudioBook Bay search probe failed");
-                return new AudiobookBaySearchProbe(false, 0, term, $"The search did not complete: {ex.Message}");
+                return new AudiobookBaySearchProbe(false, 0, term, exception.Message);
             }
         }
     }

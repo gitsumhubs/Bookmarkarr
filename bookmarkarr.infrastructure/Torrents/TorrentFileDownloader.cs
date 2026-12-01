@@ -51,12 +51,20 @@ namespace Bookmarkarr.Infrastructure.Torrents
             _delayAsync = delayAsync ?? throw new ArgumentNullException(nameof(delayAsync));
         }
 
-        public async Task<TorrentDownloadResult> DownloadAsync(string torrentUrl, CancellationToken ct = default)
+        public Task<TorrentDownloadResult> DownloadAsync(string torrentUrl, CancellationToken ct = default) =>
+            DownloadCoreAsync(torrentUrl, null, ct);
+
+        public Task<TorrentDownloadResult> DownloadMeteredAsync(
+            string torrentUrl, Func<CancellationToken, Task> beforeRequest, CancellationToken ct = default) =>
+            DownloadCoreAsync(torrentUrl, beforeRequest, ct);
+
+        private async Task<TorrentDownloadResult> DownloadCoreAsync(
+            string torrentUrl, Func<CancellationToken, Task>? beforeRequest, CancellationToken ct)
         {
             try
             {
                 using var downloadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                downloadCts.CancelAfter(TimeSpan.FromSeconds(60));
+                downloadCts.CancelAfter(beforeRequest == null ? TimeSpan.FromSeconds(60) : TimeSpan.FromMinutes(5));
 
                 // Redirects remain manual so every hop passes the SSRF guard.
                 using var handler = _handlerFactory();
@@ -81,6 +89,11 @@ namespace Bookmarkarr.Infrastructure.Torrents
                     using var request = new HttpRequestMessage(HttpMethod.Get, currentUrl);
                     request.Headers.Accept.ParseAdd("application/x-bittorrent, application/octet-stream, */*");
                     request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+
+                    if (beforeRequest != null)
+                    {
+                        await beforeRequest(downloadCts.Token);
+                    }
 
                     using var response = await httpClient.SendAsync(request, downloadCts.Token);
 
@@ -118,7 +131,7 @@ namespace Bookmarkarr.Infrastructure.Torrents
 
                     if (!response.IsSuccessStatusCode)
                     {
-                        if (IsTransient(response.StatusCode) && attempt < MaxAttempts)
+                        if (beforeRequest == null && IsTransient(response.StatusCode) && attempt < MaxAttempts)
                         {
                             var delay = GetRetryDelay(response.Headers.RetryAfter, attempt);
                             _logger.LogWarning(
@@ -135,7 +148,9 @@ namespace Bookmarkarr.Infrastructure.Torrents
 
                         _logger.LogWarning("Pre-download failed ({StatusCode}) from {Url}",
                             response.StatusCode, LogRedaction.SanitizeUrl(currentUrl));
-                        return TorrentDownloadResult.Failed($"Torrent metadata download failed with HTTP {(int)response.StatusCode}.");
+                        return TorrentDownloadResult.Failed($"Torrent metadata download failed with HTTP {(int)response.StatusCode}.",
+                            response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden or HttpStatusCode.ServiceUnavailable,
+                            Bookmarkarr.Application.Search.Parsing.IndexerRetryAfter.Read(response.Headers.RetryAfter));
                     }
 
                     var bytes = await response.Content.ReadAsByteArrayAsync(downloadCts.Token);
@@ -154,7 +169,7 @@ namespace Bookmarkarr.Infrastructure.Torrents
                         {
                             _logger.LogWarning("Pre-download returned non-torrent content ({Bytes} bytes, prefix='{Prefix}') from {Url}",
                                 bytes.Length, prefix.Substring(0, Math.Min(prefix.Length, 30)), LogRedaction.SanitizeUrl(currentUrl));
-                            return TorrentDownloadResult.Failed("The torrent URL returned non-torrent content.");
+                            return TorrentDownloadResult.Failed("The torrent URL returned non-torrent content.", refused: beforeRequest != null);
                         }
 
                         _logger.LogWarning("Pre-download response is not valid bencoded torrent data (first byte=0x{FirstByte:X2})",
@@ -167,6 +182,10 @@ namespace Bookmarkarr.Infrastructure.Torrents
 
                 _logger.LogWarning("Pre-download exceeded maximum redirects ({MaxRedirects}) starting from {Url}", MaxRedirects, LogRedaction.SanitizeUrl(torrentUrl));
                 return TorrentDownloadResult.Failed("The torrent download exceeded the redirect limit.");
+            }
+            catch (IndexerUnavailableException)
+            {
+                throw;
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {

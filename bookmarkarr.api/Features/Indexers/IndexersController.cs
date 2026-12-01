@@ -84,7 +84,6 @@ namespace Bookmarkarr.Api.Features.Indexers
 
             if (persist && indexer.Id != 0)
             {
-                // Persist test result back to the database for the stored indexer
                 var existing = await _indexerRepository.GetByIdAsync(indexer.Id);
                 if (existing != null)
                 {
@@ -310,8 +309,7 @@ namespace Bookmarkarr.Api.Features.Indexers
             {
                 return NotFound(new { message = "Indexer not found" });
             }
-
-            // Update properties
+            var wasAudiobookBay = AudiobookBayPolicy.IsAudiobookBay(existing);
             existing.Name = indexer.Name;
             existing.Type = indexer.Type;
             existing.Implementation = indexer.Implementation;
@@ -329,14 +327,15 @@ namespace Bookmarkarr.Api.Features.Indexers
             existing.MinimumAge = indexer.MinimumAge;
             existing.Retention = indexer.Retention;
             existing.MaximumSize = indexer.MaximumSize;
-            // Zero and negative are not budgets, they are a stopped indexer with extra steps.
             existing.RequestsPerHour = indexer.RequestsPerHour is > 0 ? indexer.RequestsPerHour : null;
             existing.AdditionalSettings = ApiResponseRedactor.MergeAdditionalSettings(existing.AdditionalSettings, indexer.AdditionalSettings);
+            if (wasAudiobookBay && string.Equals(existing.Implementation, "Torznab", StringComparison.OrdinalIgnoreCase))
+            {
+                existing.AdditionalSettings = AudiobookBayPolicy.MarkProvider(existing.AdditionalSettings);
+            }
             existing.UpdatedAt = DateTime.UtcNow;
 
             await _indexerRepository.UpdateAsync(existing);
-
-            _logger.LogInformation("Updated indexer '{Name}' (ID: {Id})", existing.Name, existing.Id);
 
             return Ok(RedactIndexerForCaller(existing));
         }

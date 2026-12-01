@@ -187,9 +187,10 @@ namespace Bookmarkarr.Application.Downloads.Submission
                 prepared.Protocol,
                 candidate.Title);
 
+            var mediaType = contentType == SearchContentType.Ebook ? EditionMediaType.Ebook : EditionMediaType.Audiobook;
             if (downloadClientId == null)
             {
-                downloadClientId = await downloadClientSelector.GetAppropriateDownloadClientAsync(isTorrent, editionCategory);
+                downloadClientId = await downloadClientSelector.GetAppropriateDownloadClientAsync(isTorrent, editionCategory, mediaType);
 
                 if (downloadClientId == null)
                 {
@@ -207,10 +208,20 @@ namespace Bookmarkarr.Application.Downloads.Submission
                 throw new Exception("Download client not found or disabled");
             }
 
-            var effectiveCategory = editionCategory ?? (contentType == SearchContentType.Ebook
-                ? Environment.GetEnvironmentVariable("BOOKMARKARR_EBOOK_CATEGORY") ?? "ebooks" : null);
-            if (!string.IsNullOrWhiteSpace(effectiveCategory))
-                downloadClient = downloadClient.ForCategory(effectiveCategory);
+            var defaultCategory = mediaType == EditionMediaType.Ebook ? "ebooks" : "audiobooks";
+            var routeCategory = downloadClient.GetMediaCategory(mediaType);
+            var usesEditionOverride = !string.IsNullOrWhiteSpace(editionCategory)
+                && !string.Equals(editionCategory, defaultCategory, StringComparison.OrdinalIgnoreCase);
+            var effectiveCategory = usesEditionOverride
+                ? editionCategory
+                : routeCategory ?? editionCategory ?? (mediaType == EditionMediaType.Ebook
+                    ? Environment.GetEnvironmentVariable("BOOKMARKARR_EBOOK_CATEGORY") ?? defaultCategory : null);
+            var routePath = downloadClient.GetMediaDownloadPath(mediaType);
+            if (!string.IsNullOrWhiteSpace(effectiveCategory) || routePath != null)
+            {
+                downloadClient = downloadClient.ForCategory(effectiveCategory ?? downloadClient.Category);
+                downloadClient.DownloadPath = routePath ?? downloadClient.DownloadPath;
+            }
 
             logger.LogInformation("Sending to {ClientType} download client: {ClientName}", downloadClient.Type, downloadClient.Name);
 

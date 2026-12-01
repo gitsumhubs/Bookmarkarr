@@ -14,7 +14,10 @@ namespace Bookmarkarr.Infrastructure.Downloads.Submission;
 
 public sealed class GenericTorrentSourceResolver(
     ITorrentFileDownloader torrentFileDownloader,
-    ITorrentMetadataService metadataService) : IDownloadSourceResolver
+    ITorrentMetadataService metadataService,
+    IIndexerRepository? indexers = null,
+    IIndexerQuotaService? quota = null,
+    ISearchThrottle? throttle = null) : IDownloadSourceResolver
 {
     public int Priority => 0;
 
@@ -46,7 +49,7 @@ public sealed class GenericTorrentSourceResolver(
 
         if (bytes == null && string.IsNullOrWhiteSpace(magnet) && !string.IsNullOrWhiteSpace(torrentUrl))
         {
-            var downloaded = await torrentFileDownloader.DownloadAsync(torrentUrl, cancellationToken);
+            var downloaded = await DownloadAsync(candidate, torrentUrl, cancellationToken);
             bytes = downloaded.TorrentBytes;
             magnet = downloaded.HasMagnet ? downloaded.MagnetUri : magnet;
             if (downloaded.IsEmpty)
@@ -63,6 +66,49 @@ public sealed class GenericTorrentSourceResolver(
             magnet,
             original,
             candidate.SourceDescriptor.FileName);
+    }
+
+    private async Task<TorrentDownloadResult> DownloadAsync(
+        TrustedDownloadCandidate candidate, string url, CancellationToken ct)
+    {
+        var indexer = indexers != null && candidate.SourceDescriptor.IndexerId is { } id
+            ? await indexers.GetByIdAsync(id, ct)
+            : null;
+        if (indexer == null || !AudiobookBayPolicy.IsAudiobookBay(indexer))
+        {
+            return await torrentFileDownloader.DownloadAsync(url, ct);
+        }
+
+        if (quota == null || throttle == null)
+        {
+            throw new DownloadClientSubmissionException("AudioBook Bay request limits are unavailable.");
+        }
+        var cooldown = await quota.GetCooldownAsync(indexer.Id, ct);
+        if (cooldown != null)
+        {
+            throw IndexerUnavailableException.CoolingDown(indexer.Name, cooldown.UntilUtc - DateTime.UtcNow, cooldown.Reason);
+        }
+
+        using var lease = await throttle.AcquireTorrentRequestAsync(indexer.Name, ct);
+        var result = await torrentFileDownloader.DownloadMeteredAsync(url, async token =>
+        {
+            if (!await quota.TryConsumeAsync(indexer.Id, IndexerQuotaPurpose.Grab, token))
+            {
+                throw IndexerUnavailableException.QuotaExhausted(indexer.Name,
+                    await quota.TimeUntilAvailableAsync(indexer.Id, IndexerQuotaPurpose.Grab, token));
+            }
+        }, ct);
+
+        if (result.IsEmpty)
+        {
+            await quota.RecordFailureAsync(indexer.Id, result.Refused, result.RetryAfter,
+                result.FailureReason ?? "AudioBook Bay detail request failed.", ct);
+        }
+        else
+        {
+            await quota.RecordSuccessAsync(indexer.Id, ct);
+        }
+        return result;
     }
 
     private static string? Find(

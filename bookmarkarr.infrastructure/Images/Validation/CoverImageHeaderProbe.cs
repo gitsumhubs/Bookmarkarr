@@ -17,16 +17,15 @@
  */
 
 using Microsoft.Extensions.Logging;
-using SixLabors.ImageSharp;
 
 namespace Bookmarkarr.Infrastructure.Images.Validation
 {
-    public class ImageSharpCoverImageProbe : ICoverImageProbe
+    public class CoverImageHeaderProbe : ICoverImageProbe
     {
         private readonly HttpClient _httpClient;
-        private readonly ILogger<ImageSharpCoverImageProbe> _logger;
+        private readonly ILogger<CoverImageHeaderProbe> _logger;
 
-        public ImageSharpCoverImageProbe(HttpClient httpClient, ILogger<ImageSharpCoverImageProbe> logger)
+        public CoverImageHeaderProbe(HttpClient httpClient, ILogger<CoverImageHeaderProbe> logger)
         {
             _httpClient = httpClient;
             _logger = logger;
@@ -36,13 +35,29 @@ namespace Bookmarkarr.Infrastructure.Images.Validation
         {
             try
             {
-                using var resp = await _httpClient.GetAsync(url, cancellationToken);
+                using var resp = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                 if (!resp.IsSuccessStatusCode)
                     return null;
 
-                using var ms = new MemoryStream(await resp.Content.ReadAsByteArrayAsync(cancellationToken));
-                using var img = Image.Load(ms);
-                return img.Height == 0 ? null : new ImageDimensions(img.Width, img.Height);
+                await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken);
+                var header = new byte[256 * 1024];
+                var length = 0;
+                while (length < header.Length)
+                {
+                    var size = await stream.ReadAsync(header.AsMemory(length, Math.Min(4096, header.Length - length)), cancellationToken);
+                    if (size == 0)
+                    {
+                        break;
+                    }
+
+                    length += size;
+                    var dimensions = ImageHeaderDimensions.Identify(header.AsSpan(0, length));
+                    if (dimensions != null)
+                    {
+                        return dimensions;
+                    }
+                }
+                return null;
             }
             catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
             {

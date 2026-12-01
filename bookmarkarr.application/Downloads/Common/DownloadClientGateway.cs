@@ -81,7 +81,24 @@ namespace Bookmarkarr.Application.Downloads.Common
             // two concerns should not be collapsed into one boolean. The warning rides along in
             // the message, which is where the user is already reading.
             var pathIssue = await DescribeUnreachableClientPathsAsync(client, ct);
-            return pathIssue == null ? result : (result.Success, $"{result.Message} {pathIssue}");
+            var issues = new List<string>();
+            if (pathIssue != null)
+            {
+                issues.Add(pathIssue);
+            }
+            foreach (var mediaType in new[] { EditionMediaType.Audiobook, EditionMediaType.Ebook })
+            {
+                var routePath = client.GetMediaDownloadPath(mediaType);
+                if (routePath != null)
+                {
+                    var mappedPath = await remotePathMappingService.TranslatePathAsync(client, routePath);
+                    if (!fileSystem.DirectoryExists(mappedPath))
+                    {
+                        issues.Add($"{mediaType} route path '{mappedPath}' is unavailable inside Bookmarkarr.");
+                    }
+                }
+            }
+            return issues.Count == 0 ? result : (result.Success, $"{result.Message} {string.Join(' ', issues)}");
         }
         public async Task<DownloadClientSubmissionResult> AddAsync(
             DownloadClientConfiguration client,

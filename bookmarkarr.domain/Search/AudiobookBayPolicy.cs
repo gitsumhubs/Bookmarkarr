@@ -16,6 +16,9 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
 namespace Bookmarkarr.Domain.Search
 {
     /// <summary>
@@ -35,15 +38,43 @@ namespace Bookmarkarr.Domain.Search
         /// <summary>Pages one search reads when the patch is in use and its page count is not recorded.</summary>
         public const int DefaultPagesPerSearch = 3;
 
-        public static bool IsAudiobookBay(Indexer indexer) =>
-            Mentions(indexer.Name) || Mentions(indexer.Url);
+        private const string ProviderKey = "bookmarkarrProvider";
+        private const string ProviderValue = "audiobookbay";
 
-        /// <summary>
-        /// The indexer's own budget when it has one. Zero stays "unlimited", because somebody typed
-        /// it; only an empty setting on an AudioBook Bay indexer is filled in.
-        /// </summary>
-        public static int? EffectiveRequestsPerHour(Indexer indexer) =>
-            indexer.RequestsPerHour ?? (IsAudiobookBay(indexer) ? DefaultRequestsPerHour : null);
+        public static bool IsAudiobookBay(Indexer indexer) =>
+            Mentions(indexer.Name) || Mentions(indexer.Url) || HasProviderIdentity(indexer.AdditionalSettings);
+
+        public static string MarkProvider(string? additionalSettings)
+        {
+            var settings = ReadSettings(additionalSettings) ?? new JsonObject();
+            settings[ProviderKey] = ProviderValue;
+            return settings.ToJsonString();
+        }
+
+        public static int? EffectiveRequestsPerHour(Indexer indexer) => IsAudiobookBay(indexer)
+            ? Math.Min(indexer.RequestsPerHour is > 0 ? indexer.RequestsPerHour.Value : DefaultRequestsPerHour,
+                DefaultRequestsPerHour)
+            : indexer.RequestsPerHour;
+
+        public static bool HasProviderIdentity(string? settings) =>
+            ReadSettings(settings)?[ProviderKey] is JsonValue value &&
+            value.TryGetValue<string>(out var provider) && provider == ProviderValue;
+
+        private static JsonObject? ReadSettings(string? settings)
+        {
+            if (string.IsNullOrWhiteSpace(settings))
+            {
+                return null;
+            }
+            try
+            {
+                return JsonNode.Parse(settings) as JsonObject;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
 
         /// <summary>
         /// Site requests one search costs. The recorded page count for the patched indexer; for any

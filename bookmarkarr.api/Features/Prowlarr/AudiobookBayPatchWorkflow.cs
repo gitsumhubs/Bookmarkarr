@@ -66,15 +66,13 @@ namespace Bookmarkarr.Api.Features.Prowlarr
             ("siteReachable", "AudioBook Bay answering searches")
         ];
 
-        private static readonly TimeSpan DefinitionReloadTimeout = TimeSpan.FromSeconds(45);
-        private static readonly TimeSpan DefinitionPollInterval = TimeSpan.FromSeconds(3);
-
         private readonly IIndexerRepository _indexerRepository;
         private readonly IConfigurationService _configurationService;
         private readonly IApplicationSettingsRepository _settingsRepository;
         private readonly IFileSystem _fileSystem;
         private readonly HttpClient _httpClient;
         private readonly ILogger<AudiobookBayPatchWorkflow> _logger;
+        private readonly IndexerSearchWorkflow? _searchWorkflow;
 
         public AudiobookBayPatchWorkflow(
             IIndexerRepository indexerRepository,
@@ -82,7 +80,8 @@ namespace Bookmarkarr.Api.Features.Prowlarr
             IApplicationSettingsRepository settingsRepository,
             IFileSystem fileSystem,
             HttpClient httpClient,
-            ILogger<AudiobookBayPatchWorkflow> logger)
+            ILogger<AudiobookBayPatchWorkflow> logger,
+            IndexerSearchWorkflow? searchWorkflow = null)
         {
             _indexerRepository = indexerRepository;
             _configurationService = configurationService;
@@ -90,6 +89,7 @@ namespace Bookmarkarr.Api.Features.Prowlarr
             _fileSystem = fileSystem;
             _httpClient = httpClient;
             _logger = logger;
+            _searchWorkflow = searchWorkflow;
         }
 
         /// <summary>
@@ -328,8 +328,7 @@ namespace Bookmarkarr.Api.Features.Prowlarr
 
                     // The display name belongs to the operator; the definition name follows the
                     // file Bookmarkarr wrote, so it is what identifies our indexer later.
-                    if (string.Equals(implementation, AudiobookBayDefinition.CardigannImplementation, StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(ReadString(element, "definitionName"), AudiobookBayDefinition.DefinitionFileStem, StringComparison.OrdinalIgnoreCase))
+                    if (AudiobookBayImportGuard.IsCustomAudiobookBay(element))
                     {
                         patchedIds.Add(idProp.GetInt32());
                     }
@@ -387,6 +386,15 @@ namespace Bookmarkarr.Api.Features.Prowlarr
                     ? null
                     : AudiobookBayDefinition.DefinitionPathIn(resolved.Directory);
 
+                if (definitionPath != null && !FileExistsSafely(definitionPath))
+                {
+                    var legacyPath = Path.Combine(AudiobookBayDefinition.CustomDirectoryIn(resolved.Directory!),
+                        AudiobookBayDefinition.LegacyDefinitionFileStem + ".yml");
+                    if (FileExistsSafely(legacyPath))
+                    {
+                        definitionPath = legacyPath;
+                    }
+                }
                 var installed = definitionPath != null && FileExistsSafely(definitionPath);
 
                 if (resolved.Directory == null)
@@ -448,7 +456,7 @@ namespace Bookmarkarr.Api.Features.Prowlarr
                     installed,
                     installedPages,
                     state == AudiobookBayPatchState.Patched
-                        ? AudiobookBayDefinition.ProjectedResults(installedPages ?? AudiobookBayDefinition.DefaultPages)
+                        ? AudiobookBayDefinition.ProjectedResults(installedPages ?? AudiobookBayPolicy.DefaultPagesPerSearch)
                         : AudiobookBayDefinition.ResultsPerPage,
                     AudiobookBayDefinition.ProjectedResults(installedPages ?? AudiobookBayDefinition.DefaultPages));
             }

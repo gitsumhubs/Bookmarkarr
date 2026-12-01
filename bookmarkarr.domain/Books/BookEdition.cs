@@ -62,6 +62,8 @@ public sealed class BookEdition
     public int SearchMisses { get; set; }
     /// <summary>The automatic pass leaves this edition alone until then. Null means it is due.</summary>
     public DateTime? NextSearchTime { get; set; }
+    /// <summary>When an explicitly requested search is due. Null means no request is queued.</summary>
+    public DateTime? RequestedSearchUtc { get; set; }
     /// <summary>What the last search came to, in words: what was grabbed, or why nothing was.</summary>
     [MaxLength(500)] public string? LastSearchOutcome { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

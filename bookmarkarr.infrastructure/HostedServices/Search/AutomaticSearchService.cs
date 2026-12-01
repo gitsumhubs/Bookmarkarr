@@ -30,15 +30,15 @@ namespace Bookmarkarr.Infrastructure.HostedServices.Search
         IAutomaticSearchProcessor processor,
         IWorkerCycleRunner cycleRunner) : BackgroundService
     {
-        private static readonly TimeSpan SearchInterval = TimeSpan.FromHours(6);
+        private static readonly TimeSpan SearchInterval = TimeSpan.FromMinutes(1);
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            logger.LogInformation("AutomaticSearchService started. Will search monitored editions every {Hours} hours", SearchInterval.TotalHours);
+            logger.LogInformation("AutomaticSearchService started");
 
             await cycleRunner.RunPeriodicAsync(
                 nameof(AutomaticSearchService),
-                initialDelay: TimeSpan.FromMinutes(5),
+                initialDelay: SearchInterval,
                 intervalProvider: () => SearchInterval,
                 runCycle: processor.RunCycleAsync,
                 stoppingToken);
@@ -51,37 +51,80 @@ namespace Bookmarkarr.Infrastructure.HostedServices.Search
         ILogger<AutomaticSearchProcessor> logger,
         IServiceScopeFactory scopeFactory) : IAutomaticSearchProcessor
     {
+        private DateTime _nextUnmonitorUtc;
+
         public async Task RunCycleAsync(CancellationToken cancellationToken)
         {
-            using var scope = scopeFactory.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<BookmarkarrDbContext>();
-            var configuration = scope.ServiceProvider.GetRequiredService<IConfigurationService>();
+            using var cycleScope = scopeFactory.CreateScope();
+            var db = cycleScope.ServiceProvider.GetRequiredService<BookmarkarrDbContext>();
+            var configuration = cycleScope.ServiceProvider.GetRequiredService<IConfigurationService>();
             var settings = await configuration.GetApplicationSettingsAsync();
-            if (settings.UnmonitorImportedEditions)
-                await scope.ServiceProvider.GetRequiredService<IAudiobookRepository>().UnmonitorSatisfiedEditionsAsync(cancellationToken);
             var now = DateTime.UtcNow;
+            if (settings.UnmonitorImportedEditions && now >= _nextUnmonitorUtc)
+            {
+                await cycleScope.ServiceProvider.GetRequiredService<IAudiobookRepository>()
+                    .UnmonitorSatisfiedEditionsAsync(cancellationToken);
+                _nextUnmonitorUtc = now.AddHours(6);
+            }
+
+            if (settings.PauseAutomaticSearch)
+            {
+                return;
+            }
+
             var cutoff = now.AddHours(-6);
-            // NextSearchTime is the backoff: an edition whose searches keep finding nothing is
-            // left for longer each time instead of being walked through the ladder every pass.
-            var ids = await db.BookEditions.AsNoTracking()
-                .Where(e => e.Monitored && e.QualityProfileId != null
-                    && (e.LastSearchTime == null || e.LastSearchTime < cutoff)
-                    && (e.NextSearchTime == null || e.NextSearchTime <= now))
-                .OrderBy(e => e.LastSearchTime).ThenBy(e => e.Id).Select(e => e.Id).ToListAsync(cancellationToken);
-            var search = scope.ServiceProvider.GetRequiredService<IEditionSearchService>();
-            logger.LogInformation("Automatic search: {Count} editions eligible", ids.Count);
-            foreach (var id in ids)
+            var jobs = await db.BookEditions.AsNoTracking()
+                .Where(edition => edition.RequestedSearchUtc != null
+                    ? edition.RequestedSearchUtc <= now
+                    : edition.Monitored && edition.QualityProfileId != null
+                        && (edition.LastSearchTime == null || edition.LastSearchTime < cutoff)
+                        && (edition.NextSearchTime == null || edition.NextSearchTime <= now))
+                .OrderByDescending(edition => edition.RequestedSearchUtc != null)
+                .ThenBy(edition => edition.RequestedSearchUtc)
+                .ThenBy(edition => edition.LastSearchTime)
+                .ThenBy(edition => edition.Id)
+                .Select(edition => new { edition.Id, edition.RequestedSearchUtc })
+                .ToListAsync(cancellationToken);
+            foreach (var job in jobs)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                try { await search.SearchAndDownloadAsync(id, cancellationToken); }
-                catch (IndexerUnavailableException ex) when (ex.IsRateLimited)
+                using var jobScope = scopeFactory.CreateScope();
+                var jobConfiguration = jobScope.ServiceProvider.GetRequiredService<IConfigurationService>();
+                if ((await jobConfiguration.GetApplicationSettingsAsync()).PauseAutomaticSearch)
                 {
-                    logger.LogInformation("Automatic search paused for indexer quota: {Reason}", ex.Message);
                     break;
                 }
-                catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException or StackOverflowException))
+
+                var search = jobScope.ServiceProvider.GetRequiredService<IEditionSearchService>();
+                DateTime? retryAt;
+                try
                 {
-                    logger.LogError(ex, "Automatic search failed for edition {EditionId}", id);
+                    retryAt = (await search.SearchAndDownloadAsync(job.Id, cancellationToken)).RetrySearchUtc;
+                }
+                catch (IndexerUnavailableException exception)
+                {
+                    retryAt = DateTime.UtcNow + (exception.RetryAfter ?? TimeSpan.FromHours(1));
+                }
+                catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException or StackOverflowException))
+                {
+                    logger.LogError(exception, "Automatic search failed for edition {EditionId}", job.Id);
+                    retryAt = DateTime.UtcNow.AddHours(1);
+                }
+
+                var editionQuery = db.BookEditions.Where(edition => edition.Id == job.Id
+                    && edition.RequestedSearchUtc == job.RequestedSearchUtc);
+                var next = retryAt ?? DateTime.UtcNow.AddHours(6);
+                if (job.RequestedSearchUtc.HasValue)
+                {
+                    await editionQuery.ExecuteUpdateAsync(update => update
+                        .SetProperty(edition => edition.RequestedSearchUtc, retryAt)
+                        .SetProperty(edition => edition.NextSearchTime, edition =>
+                            edition.NextSearchTime > next ? edition.NextSearchTime : next), cancellationToken);
+                }
+                else
+                {
+                    await editionQuery.Where(edition => edition.NextSearchTime == null || edition.NextSearchTime < next)
+                        .ExecuteUpdateAsync(update => update.SetProperty(edition => edition.NextSearchTime, next), cancellationToken);
                 }
             }
         }

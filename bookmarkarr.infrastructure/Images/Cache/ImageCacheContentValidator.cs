@@ -16,7 +16,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 using Microsoft.Extensions.Logging;
-using SixLabors.ImageSharp;
+using Bookmarkarr.Infrastructure.Images.Validation;
 
 namespace Bookmarkarr.Infrastructure.Images.Cache
 {
@@ -97,18 +97,8 @@ namespace Bookmarkarr.Infrastructure.Images.Cache
             if (!string.IsNullOrWhiteSpace(mediaType) && mediaType.Contains("gif", StringComparison.OrdinalIgnoreCase) && data.Length < 2048)
                 return true;
 
-            try
-            {
-                var info = Image.Identify(data);
-                if (info != null && (info.Width <= 1 || info.Height <= 1))
-                    return true;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
-            {
-                logger.LogDebug(ex, "Failed to inspect image dimensions for placeholder detection");
-            }
-
-            return false;
+            var size = ImageHeaderDimensions.Identify(data);
+            return size is { } dimensions && (dimensions.Width <= 1 || dimensions.Height <= 1);
         }
 
         private static string GetUrlPathExtension(string url)

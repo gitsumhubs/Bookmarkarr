@@ -10,16 +10,12 @@ namespace Bookmarkarr.Infrastructure.Search.Providers.Torznab;
 
 public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
 {
-    private async Task<List<IndexerSearchResult>> ParseTorznabResponseAsync(string xmlContent, Indexer indexer)
+    private async Task<List<IndexerSearchResult>> ParseTorznabResponseAsync(string xmlContent, Indexer indexer, TimeSpan? retryAfter = null)
     {
         var results = new List<IndexerSearchResult>();
 
         try
         {
-            // Log first 500 chars of XML for debugging
-            var preview = xmlContent.Length > 500 ? xmlContent.Substring(0, 500) + "..." : xmlContent;
-            _logger.LogDebug("Parsing XML from {IndexerName}: {Preview}", indexer.Name, preview);
-
             // Parse XML with settings that are more lenient
             var settings = new System.Xml.XmlReaderSettings
             {
@@ -35,11 +31,22 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
                 doc = System.Xml.Linq.XDocument.Load(reader);
             }
 
-            var channel = doc.Root?.Element("channel");
+            var error = doc.Root?.DescendantsAndSelf().FirstOrDefault(element => element.Name.LocalName == "error");
+            if (error != null)
+            {
+                var code = error.Attribute("code")?.Value;
+                var description = error.Attribute("description")?.Value ?? error.Value;
+                var limited = code is "429" or "403" or "503"
+                    || description.Contains("request limit", StringComparison.OrdinalIgnoreCase)
+                    || description.Contains("too many requests", StringComparison.OrdinalIgnoreCase);
+                throw new IndexerUnavailableException(indexer.Name, $"{indexer.Name} returned an indexer error.",
+                    isRateLimited: limited, retryAfter: retryAfter);
+            }
+
+            var channel = doc.Root?.Name.LocalName == "rss" ? doc.Root.Element("channel") : null;
             if (channel == null)
             {
-                _logger.LogWarning("Invalid Torznab response: no channel element");
-                return results;
+                throw InvalidFeed(indexer, retryAfter);
             }
 
             var items = channel.Elements("item");
@@ -430,29 +437,17 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
                 }
             }
         }
-        catch (System.Xml.XmlException xmlEx)
+        catch (System.Xml.XmlException exception)
         {
-            _logger.LogError(xmlEx, "XML parsing error from {IndexerName} at Line {Line}, Position {Position}: {Message}",
-                indexer.Name, xmlEx.LineNumber, xmlEx.LinePosition, xmlEx.Message);
-
-            // Log the problematic XML content around the error
-            if (!string.IsNullOrEmpty(xmlContent))
-            {
-                var lines = xmlContent.Split('\n');
-                if (xmlEx.LineNumber > 0 && xmlEx.LineNumber <= lines.Length)
-                {
-                    var startLine = Math.Max(0, xmlEx.LineNumber - 3);
-                    var endLine = Math.Min(lines.Length - 1, xmlEx.LineNumber + 2);
-                    var context = string.Join("\n", lines[startLine..(endLine + 1)]);
-                    _logger.LogError("XML context around error:\n{Context}", context);
-                }
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
-        {
-            _logger.LogError(ex, "Error parsing Torznab XML response from {IndexerName}", indexer.Name);
+            _logger.LogWarning("Could not parse {IndexerName} feed at line {Line}, column {Column}",
+                indexer.Name, exception.LineNumber, exception.LinePosition);
+            throw InvalidFeed(indexer, retryAfter);
         }
 
         return results;
     }
+
+    private static IndexerUnavailableException InvalidFeed(Indexer indexer, TimeSpan? retryAfter)
+        => new(indexer.Name, $"{indexer.Name} returned an invalid search feed.",
+            isRateLimited: AudiobookBayPolicy.IsAudiobookBay(indexer), retryAfter: retryAfter);
 }

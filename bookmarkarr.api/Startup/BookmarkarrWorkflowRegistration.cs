@@ -105,7 +105,6 @@ public static class BookmarkarrWorkflowRegistration
         services.AddScoped<ManualImportPathPlanner>();
         services.AddScoped<ManualImportCompanionImporter>();
         // Singleton: it outlives the request that schedules it and creates its own scopes.
-        services.AddSingleton<GoodreadsCatalogImportAutoDownloadWorkflow>();
         return services;
     }
 }

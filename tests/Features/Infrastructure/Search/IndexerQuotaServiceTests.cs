@@ -204,6 +204,40 @@ namespace Bookmarkarr.Tests.Features.Infrastructure.Search
         }
 
         [Fact]
+        public async Task AudiobookBayAliasesShareBudgetAndRefusalsSurviveReimport()
+        {
+            var (service, db) = Build(requestsPerHour: 4, name: "AudioBook Bay");
+            db.Indexers.Add(new Indexer
+            {
+                Id = 2, Name = "Renamed indexer", Type = "Torrent",
+                AdditionalSettings = AudiobookBayPolicy.MarkProvider(null)
+            });
+            await db.SaveChangesAsync();
+
+            Assert.True(await service.TryConsumeAsync(1, IndexerQuotaPurpose.InteractiveSearch));
+            Assert.False(await service.TryConsumeAsync(2, IndexerQuotaPurpose.InteractiveSearch));
+            Assert.Equal(3, (await service.GetStateAsync(2)).Used);
+
+            await service.RecordFailureAsync(1, true, TimeSpan.FromHours(2), "429");
+            await service.RecordSuccessAsync(2);
+            Assert.False(await service.TryConsumeAsync(2, IndexerQuotaPurpose.Grab));
+            db.Indexers.RemoveRange(db.Indexers);
+            db.Indexers.Add(new Indexer { Id = 3, Name = "AudioBook Bay (Prowlarr)", Type = "Torrent" });
+            await db.SaveChangesAsync();
+
+            Assert.Equal("429", (await service.GetCooldownAsync(3))?.Reason);
+            Assert.Equal(3, (await service.GetStateAsync(3)).Used);
+        }
+
+        [Fact]
+        public async Task AThreePageSearchCannotSpendAOnePageBudget()
+        {
+            var (service, db) = Build(requestsPerHour: 1, name: "AudioBook Bay");
+            Assert.False(await service.TryConsumeAsync(1, IndexerQuotaPurpose.InteractiveSearch));
+            Assert.Empty(db.IndexerQuotaUsages);
+        }
+
+        [Fact]
         public async Task TheRecordedPatchPageCount_IsWhatASearchCosts()
         {
             var (service, db) = Build(requestsPerHour: 60, name: "AudioBook Bay");

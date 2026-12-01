@@ -329,6 +329,18 @@ namespace Bookmarkarr.Infrastructure.Downloads.Processing
                     return;
                 }
 
+                var editionDb = scope.ServiceProvider.GetRequiredService<BookmarkarrDbContext>();
+                var editions = await editionDb.BookEditions.Include(e => e.Files).Include(e => e.RootFolder)
+                    .Where(e => e.BookId == audiobook.Id).ToListAsync(cancellationToken);
+                var ebookEdition = editions.FirstOrDefault(e => e.MediaType == EditionMediaType.Ebook);
+                var ebookRoot = ebookEdition?.RootFolder?.Path ?? ebookEdition?.RootPath;
+                if ((isEbook || ebookEdition != null) && string.IsNullOrWhiteSpace(ebookRoot))
+                {
+                    ebookRoot = (await scope.ServiceProvider.GetRequiredService<IRootFolderService>()
+                        .GetDefaultAsync(EditionMediaType.Ebook))?.Path;
+                }
+                ebookRoot ??= Environment.GetEnvironmentVariable("BOOKMARKARR_EBOOK_ROOT") ?? "/ebooks";
+
                 List<ImportResult> results;
                 try
                 {
@@ -341,7 +353,7 @@ namespace Bookmarkarr.Infrastructure.Downloads.Processing
                         ? new DownloadImportOptions(
                             ForceArchiveExtraction: forceArchiveExtraction,
                             ContentType: DownloadContentTypes.Ebook,
-                            LibraryRoot: Environment.GetEnvironmentVariable("BOOKMARKARR_EBOOK_ROOT") ?? "/ebooks")
+                            LibraryRoot: ebookRoot)
                         : forceArchiveExtraction
                             ? new DownloadImportOptions(ForceArchiveExtraction: true)
                             : null;
@@ -360,8 +372,7 @@ namespace Bookmarkarr.Infrastructure.Downloads.Processing
                     if (!isEbook)
                     {
                         var ebookFiles = files.Where(FileUtils.IsEbookFile).ToList();
-                        var hasEbookEdition = audiobook.Editions.Any(e => e.MediaType == EditionMediaType.Ebook);
-                        if (ebookFiles.Count > 0 && hasEbookEdition)
+                        if (ebookFiles.Count > 0 && ebookEdition != null)
                         {
                             var ebookResults = await downloadImportService.ImportDownloadFilesAsync(
                                 audiobook,
@@ -369,7 +380,7 @@ namespace Bookmarkarr.Infrastructure.Downloads.Processing
                                 cancellationToken,
                                 new DownloadImportOptions(
                                     ContentType: DownloadContentTypes.Ebook,
-                                    LibraryRoot: Environment.GetEnvironmentVariable("BOOKMARKARR_EBOOK_ROOT") ?? "/ebooks"));
+                                    LibraryRoot: ebookRoot));
                             results.AddRange(ebookResults);
                         }
                     }
@@ -393,9 +404,6 @@ namespace Bookmarkarr.Infrastructure.Downloads.Processing
                 // Persist edition file ownership separately from the inherited audiobook scan.
                 // This is also the hard boundary preventing audio from being registered to ebook
                 // editions and ebook formats from being registered as audio.
-                var editionDb = scope.ServiceProvider.GetRequiredService<BookmarkarrDbContext>();
-                var editions = await editionDb.BookEditions.Include(e => e.Files)
-                    .Where(e => e.BookId == audiobook.Id).ToListAsync(cancellationToken);
                 foreach (var result in results.Where(r => r.Success && !string.IsNullOrWhiteSpace(r.FinalPath)))
                 {
                     var mediaType = FileUtils.IsEbookFile(result.FinalPath!) ? EditionMediaType.Ebook

@@ -206,6 +206,26 @@
             </div>
           </FormSection>
 
+          <FormSection title="Media Routes" :icon="PhTag">
+            <p>Use the same client connection for both formats. A blank route uses the client defaults.</p>
+            <div class="form-group">
+              <label for="audiobookCategory">Audiobook category</label>
+              <input id="audiobookCategory" v-model="formData.audiobookCategory" placeholder="audiobooks" />
+            </div>
+            <div class="form-group">
+              <label for="audiobookDownloadPath">Audiobook download path</label>
+              <input id="audiobookDownloadPath" v-model="formData.audiobookDownloadPath" placeholder="/downloads/audiobooks" />
+            </div>
+            <div class="form-group">
+              <label for="ebookCategory">Ebook category</label>
+              <input id="ebookCategory" v-model="formData.ebookCategory" placeholder="ebooks" />
+            </div>
+            <div class="form-group">
+              <label for="ebookDownloadPath">Ebook download path</label>
+              <input id="ebookDownloadPath" v-model="formData.ebookDownloadPath" placeholder="/downloads/ebooks" />
+            </div>
+          </FormSection>
+
           <!-- Priority -->
           <FormSection title="Priority" :icon="PhSortAscending">
             <div class="form-group">
@@ -428,6 +448,10 @@ const defaultFormData = {
   useSSL: false,
   isEnabled: true,
   category: '',
+  audiobookCategory: '',
+  audiobookDownloadPath: '',
+  ebookCategory: '',
+  ebookDownloadPath: '',
   tags: '',
   recentPriority: 'default',
   olderPriority: 'default',
@@ -566,6 +590,10 @@ watch(
         useSSL: newClient.useSSL,
         isEnabled: newClient.isEnabled,
         category: (settings?.category as string) || '',
+        audiobookCategory: settings?.audiobookCategory || '',
+        audiobookDownloadPath: settings?.audiobookDownloadPath || '',
+        ebookCategory: settings?.ebookCategory || '',
+        ebookDownloadPath: settings?.ebookDownloadPath || '',
         tags: (settings?.tags as string) || '',
         recentPriority: (settings?.recentPriority as string) || 'default',
         olderPriority: (settings?.olderPriority as string) || 'default',
@@ -622,6 +650,10 @@ const testConnection = async () => {
           ? { urlBase: formData.value.urlBase }
           : {}),
         ...(formData.value.category && { category: formData.value.category }),
+        audiobookCategory: formData.value.audiobookCategory.trim(),
+        audiobookDownloadPath: formData.value.audiobookDownloadPath.trim(),
+        ebookCategory: formData.value.ebookCategory.trim(),
+        ebookDownloadPath: formData.value.ebookDownloadPath.trim(),
         ...(formData.value.tags && { tags: formData.value.tags }),
         recentPriority: formData.value.recentPriority,
         olderPriority: formData.value.olderPriority,
@@ -679,6 +711,10 @@ const handleSubmit = async () => {
           ? { urlBase: formData.value.urlBase }
           : {}),
         ...(formData.value.category && { category: formData.value.category }),
+        audiobookCategory: formData.value.audiobookCategory.trim(),
+        audiobookDownloadPath: formData.value.audiobookDownloadPath.trim(),
+        ebookCategory: formData.value.ebookCategory.trim(),
+        ebookDownloadPath: formData.value.ebookDownloadPath.trim(),
         ...(formData.value.tags && { tags: formData.value.tags }),
         recentPriority: formData.value.recentPriority,
         olderPriority: formData.value.olderPriority,

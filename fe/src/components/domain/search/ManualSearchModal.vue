@@ -27,6 +27,14 @@
 
     <template #default>
       <ModalBody>
+        <ul v-if="!searching && failedIndexers.length" class="indexer-progress-list" role="status">
+          <li v-for="entry in failedIndexers" :key="entry.key" class="indexer-progress failed">
+            <PhXCircle class="indexer-progress-icon" />
+            <span class="indexer-progress-name">{{ safeText(entry.name) }}</span>
+            <span class="indexer-progress-state">{{ describeIndexerProgress(entry) }}</span>
+          </li>
+        </ul>
+
         <!-- Search progress. A torrent search can sit in the backend's queue for minutes, which
              from here is indistinguishable from a hung request, so the wait shows its own clock,
              which indexers have answered, and how long until the next request is allowed out. -->
@@ -480,8 +488,10 @@ interface IndexerProgress {
   isTorrent: boolean
   state: IndexerProgressState
   resultCount: number
+  failure?: string
 }
 const indexerProgress = ref<IndexerProgress[]>([])
+const failedIndexers = computed(() => indexerProgress.value.filter((entry) => entry.state === 'failed'))
 
 /**
  * Ticks once a second while a search is outstanding, and every duration on screen is derived from
@@ -563,7 +573,7 @@ function formatDuration(seconds: number): string {
 }
 
 function describeIndexerProgress(entry: IndexerProgress): string {
-  if (entry.state === 'failed') return 'no answer'
+  if (entry.state === 'failed') return entry.failure || 'no answer'
   if (entry.state === 'done') {
     if (entry.resultCount === 0) return 'no results'
     return `${entry.resultCount} result${entry.resultCount === 1 ? '' : 's'}`
@@ -907,12 +917,15 @@ async function search() {
 
   // Marks one indexer as reported. Guarded by the token so a superseded search cannot rewrite the
   // progress of the one that replaced it.
-  const reportIndexer = (key: string, state: IndexerProgressState, resultCount: number) => {
+  const reportIndexer = (
+    key: string, state: IndexerProgressState, resultCount: number, failure?: string,
+  ) => {
     if (token !== searchToken) return
     const entry = indexerProgress.value.find((candidate) => candidate.key === key)
     if (!entry) return
     entry.state = state
     entry.resultCount = resultCount
+    entry.failure = failure
   }
 
   try {
@@ -1087,7 +1100,16 @@ async function search() {
         logger.warn(`Failed to search indexer ${indexer.name}:`, error)
         // Reported either way, so one dead indexer cannot leave the progress bar short of the end
         // forever. It is marked as the failure it was rather than as an empty result.
-        reportIndexer(String(indexer.id), 'failed', 0)
+        const failure = error as { status?: number; message?: string; body?: string }
+        let detail = failure.status === 429 ? failure.message : undefined
+        if (failure.status === 502 && failure.body) {
+          try {
+            detail = (JSON.parse(failure.body) as { detail?: string }).detail
+          } catch {
+            detail = undefined
+          }
+        }
+        reportIndexer(String(indexer.id), 'failed', 0, detail)
       }
     })
 

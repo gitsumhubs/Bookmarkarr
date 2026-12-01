@@ -1,5 +1,24 @@
 # Changes
 
+## 2026-12-01 — codex — Meter ABB traffic and simplify edition setup
+
+ABB moved from per-indexer accounting to a shared rolling request budget and
+a durable refusal state. Search, explicit probes, and torrent detail requests
+share the same safeguards, and unavailable feeds return a reason and retry
+time. Download-client labels stay out of Torznab categories.
+
+The custom ABB definition now defaults to one page at a distinct filename.
+Bookmarkarr can connect an enabled Prowlarr entry by ID without creating it,
+and the default Compose no longer mounts Prowlarr's configuration.
+Clients can set media-specific routes while preserving old configuration IDs.
+Ebook imports use the edition root. Explicit Add New and Goodreads searches
+persist in the database, and the automatic queue can be paused.
+
+The migration adds the shared availability row, the queued search timestamp
+and the pause setting. Back up the config database before deploying.
+Updated .NET packages and replaced the unneeded image pixel decoder with
+bounded cover-header dimensions.
+
 ## 2026-11-15 — claude — Refuse a release in another language when nobody is watching
 
 Why: open item from the 0.1.46 release; a German or Swedish release of the right title could be

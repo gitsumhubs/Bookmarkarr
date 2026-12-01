@@ -163,7 +163,8 @@ namespace Bookmarkarr.Application.Audiobooks.Catalog
                     QualityProfileId = audiobook.QualityProfileId,
                     RootFolderId = destination.RootFolderId,
                     RootPath = audiobook.BasePath,
-                    DownloadCategory = "audiobooks"
+                    DownloadCategory = "audiobooks",
+                    RequestedSearchUtc = request.AutoSearch ? DateTime.UtcNow : null
                 }
             ];
 

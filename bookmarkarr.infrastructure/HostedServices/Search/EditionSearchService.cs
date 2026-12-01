@@ -58,7 +58,6 @@ public sealed class EditionSearchService(
 
         var enabled = await indexers.GetEnabledAsync(true, ct);
         var torrentActive = IndexerProtocol.AnyTorrent(enabled);
-        using var lease = await throttle.AcquireBookAsync(edition.Book.Title ?? "Edition search", torrentActive, ct);
         var isEbook = edition.MediaType == EditionMediaType.Ebook;
         var contentType = isEbook ? SearchContentType.Ebook : SearchContentType.Audiobook;
         var blocked = await blocklist.GetForAudiobookAsync(edition.BookId, ct);
@@ -73,11 +72,13 @@ public sealed class EditionSearchService(
 
         foreach (var phase in phases)
         {
+            using var lease = await throttle.AcquireBookAsync(edition.Book.Title ?? "Edition search",
+                phase == IndexerProtocolFilter.Torrent, ct);
             foreach (var query in DownloadSearchQueryBuilder.BuildCandidates(edition.Book))
             {
                 ct.ThrowIfCancellationRequested();
                 var request = new SearchRequest { Query = query, ContentType = contentType, IncludeEnrichment = false };
-                var outcome = await search.SearchIndexersWithOutcomeAsync(query, edition.DownloadCategory, isAutomaticSearch: true, request: request, protocol: phase);
+                var outcome = await search.SearchIndexersWithOutcomeAsync(query, isAutomaticSearch: true, request: request, protocol: phase);
                 report.Unavailable.AddRange(outcome.Unavailable);
                 // Nobody could be asked: the remaining rungs would be refused the same way.
                 if (outcome.NobodyAnswered) break;
@@ -110,8 +111,10 @@ public sealed class EditionSearchService(
             // Not recorded as searched and not counted as a miss: part of the search never
             // happened, so the book comes round again on the next pass.
             edition.LastSearchOutcome = EditionSearchReport.Trim(report.Describe());
+            var retry = report.Unavailable.Min(item => item.RetryAfter) ?? TimeSpan.FromHours(1);
+            var retryAt = now + (retry > TimeSpan.FromMinutes(1) ? retry : TimeSpan.FromMinutes(1));
             await db.SaveChangesAsync(ct);
-            return Result(report.Describe());
+            return new SearchAndDownloadResult { Message = report.Describe(), RetrySearchUtc = retryAt };
         }
 
         edition.LastSearchTime = now;
@@ -125,13 +128,18 @@ public sealed class EditionSearchService(
             return Result(report.Describe());
         }
 
+        top.SearchResult.Score = top.TotalScore;
+        // The submission workflow chooses a protocol-compatible client and routes by media type.
+        var id = await downloads.SendToDownloadClientAsync(top.SearchResult, audiobookId: edition.BookId, contentType: contentType);
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return Result("This edition already has a download in progress.");
+        }
+
         edition.SearchMisses = 0;
         edition.NextSearchTime = null;
         edition.LastSearchOutcome = EditionSearchReport.Trim($"Grabbed: {top.SearchResult.Title}");
         await db.SaveChangesAsync(ct);
-        top.SearchResult.Score = top.TotalScore;
-        // The submission workflow chooses a protocol-compatible client and routes by media type.
-        var id = await downloads.SendToDownloadClientAsync(top.SearchResult, audiobookId: edition.BookId, contentType: contentType);
         if (hasFiles && !isEbook && await downloadRepository.GetByIdAsync(id) is { } upgrade)
         {
             // Marked so that this download's import, and no other, removes the files it replaces.

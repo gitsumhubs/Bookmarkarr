@@ -86,3 +86,12 @@ source. Manual image builds can set `--build-arg VERSION=0.1.46 --build-arg VCS_
 The .NET SDK and Go compiler run natively on the build host and target the requested Docker
 architecture. The final amd64/arm64 runtime image uses the matching target dependencies. This uses
 [Microsoft's recommended cross-compilation pattern](https://devblogs.microsoft.com/dotnet/improving-multiplatform-container-support/).
+
+## 0.1.47 upgrade
+
+Back up the config database before deployment. The startup migration adds a
+shared AudioBook Bay cooldown, a persisted edition search request, and the
+automatic-search pause flag. Existing Prowlarr entries, monitoring flags,
+media paths, and download-client IDs remain usable. The default Compose file
+leaves the Prowlarr config on the Prowlarr host. Existing users can continue to
+use their installed definition while migrating to the optional one-page file.

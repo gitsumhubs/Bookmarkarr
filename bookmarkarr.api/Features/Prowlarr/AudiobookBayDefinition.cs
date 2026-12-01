@@ -47,14 +47,15 @@ namespace Bookmarkarr.Api.Features.Prowlarr
         public const string IndexerName = "AudioBook Bay (Custom)";
 
         /// <summary>File name written under the Prowlarr definitions directory.</summary>
-        public const string FileName = "audiobookbay.yml";
+        public const string FileName = DefinitionId + ".yml";
 
         /// <summary>
         /// Prowlarr reports a Cardigann indexer's origin as the definition file's name without its
         /// extension. That is how the patched indexer is recognised later: the display name is the
         /// operator's to edit, but this follows the file Bookmarkarr wrote.
         /// </summary>
-        public const string DefinitionFileStem = "audiobookbay";
+        public const string DefinitionFileStem = DefinitionId;
+        public const string LegacyDefinitionFileStem = "audiobookbay";
 
         /// <summary>Implementation name Prowlarr reports for indexers loaded from a definition file.</summary>
         public const string CardigannImplementation = "Cardigann";
@@ -91,7 +92,7 @@ namespace Bookmarkarr.Api.Features.Prowlarr
 
         public const int MinimumPages = 1;
         public const int MaximumPages = 10;
-        public const int DefaultPages = 3;
+        public const int DefaultPages = 1;
 
         /// <summary>
         /// Requests per rolling hour given to a patched AudioBook Bay indexer.

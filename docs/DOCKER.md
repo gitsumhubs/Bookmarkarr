@@ -66,7 +66,12 @@ Set `BOOKMARKARR_AUTHENTICATION_REQUIRED=true` for authenticated deployments. `B
 
 Configure `/audiobooks` and `/ebooks` as root folders before adding books. An implicit add with no configured root is rejected, and an old `/app/` output fallback is cleared at startup so imported media cannot disappear with the container layer.
 
-Each download-client entry stores one category. When one NZBGet, SABnzbd, qBittorrent, or RDT endpoint handles both formats, create two Bookmarkarr entries pointing to that endpoint: one with category `audiobooks` and download path `/downloads/audiobooks`, and one with category `ebooks` and download path `/downloads/ebooks`. Matching paths require no remote path mapping.
+When one NZBGet, SABnzbd, qBittorrent, or RDT endpoint handles both formats,
+configure the connection once and fill in **Media Routes** for audiobooks and
+ebooks. Each route can set a client category and download path. Existing
+single-category entries remain compatible. Keep client paths aligned across
+containers or add a remote path mapping. **Test** checks connection and any
+configured staging paths.
 
 ## Health and Logs
 

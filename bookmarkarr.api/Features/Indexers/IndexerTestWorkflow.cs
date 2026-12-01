@@ -52,7 +52,9 @@ namespace Bookmarkarr.Api.Features.Indexers
                     }
 
                     var separator = testUrl.Contains('?') ? '&' : '?';
-                    testUrl = testUrl + separator + "t=search&limit=1&offset=0";
+                    testUrl = testUrl + separator + (AudiobookBayPolicy.IsAudiobookBay(indexer)
+                        ? "t=caps"
+                        : "t=search&limit=1&offset=0");
                     testUrl = testUrl + "&apikey=" + WebUtility.UrlEncode(indexer.ApiKey);
                 }
 

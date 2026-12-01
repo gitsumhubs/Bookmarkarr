@@ -13,7 +13,6 @@ namespace Bookmarkarr.Api.Features.CatalogImports;
 public sealed class GoodreadsCatalogImportsController(
     BookmarkarrDbContext db,
     IHistoryRepository history,
-    GoodreadsCatalogImportAutoDownloadWorkflow autoDownloadWorkflow,
     IQualityProfileService qualityProfileService,
     IRootFolderService rootFolderService,
     IConfigurationService configurationService,
@@ -76,7 +75,7 @@ public sealed class GoodreadsCatalogImportsController(
         var createdBooks = 0;
         var createdEditions = 0;
         var unchanged = 0;
-        var audiobookIdsToAutoDownload = new HashSet<int>();
+        var scheduledSearches = 0;
 
         // Resolved per media type: an audiobook profile scores codecs and bitrates that
         // are meaningless for ebooks, so the two must never be shared. A media type with
@@ -146,6 +145,11 @@ public sealed class GoodreadsCatalogImportsController(
                     book.Monitored = true;
                     book.QualityProfileId ??= edition.QualityProfileId;
                 }
+                if (request.SearchAfterImport)
+                {
+                    edition.RequestedSearchUtc = DateTime.UtcNow;
+                    scheduledSearches++;
+                }
                 db.BookEditions.Add(edition);
                 book.Editions.Add(edition);
                 createdEditions++;
@@ -160,16 +164,12 @@ public sealed class GoodreadsCatalogImportsController(
                     MediaType = mediaType.ToString().ToLowerInvariant(),
                     EventType = "CatalogImportEditionAdded",
                     Source = "Goodreads",
-                    Message = mediaType == EditionMediaType.Audiobook && request.SearchAfterImport
+                    Message = request.SearchAfterImport
                         ? $"Added and monitored {mediaType.ToString().ToLowerInvariant()} edition from Goodreads CSV; a search was scheduled."
                         : $"Added and monitored {mediaType.ToString().ToLowerInvariant()} edition from Goodreads CSV; automatic search was not started.",
                     Data = JsonSerializer.Serialize(new { batchId, row.RowNumber, row.GoodreadsId, row.Isbn }, JsonOptions)
                 }, ct);
 
-                if (mediaType == EditionMediaType.Audiobook && request.SearchAfterImport)
-                {
-                    audiobookIdsToAutoDownload.Add(book.Id);
-                }
             }
 
             // Books.BasePath remains the import boundary for inherited audiobook code.
@@ -193,19 +193,13 @@ public sealed class GoodreadsCatalogImportsController(
 
         var summary = new GoodreadsCommitSummary(
             batch.Id, createdBooks, createdEditions, unchanged, DateTime.UtcNow,
-            audiobookIdsToAutoDownload.Count);
+            scheduledSearches);
         batch.Status = CatalogImportBatchStatus.Committed;
         batch.CommittedAt = summary.CommittedAt;
         batch.CommitSummaryJson = JsonSerializer.Serialize(summary, JsonOptions);
         batch.NormalizedRowsJson = "[]";
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-
-        // Scheduled only after the transaction commits, so a background search can never
-        // observe a half-written batch. Schedule() returns immediately; it does not hold
-        // the response open for however many books were imported. The set is empty unless
-        // the caller opted in, so a plain import stays additive.
-        autoDownloadWorkflow.Schedule(audiobookIdsToAutoDownload);
 
         return Ok(summary);
     }

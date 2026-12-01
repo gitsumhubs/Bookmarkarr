@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json;
+using Bookmarkarr.Domain.Books;
 
 namespace Bookmarkarr.Domain.Downloads
 {
@@ -32,6 +33,18 @@ namespace Bookmarkarr.Domain.Downloads
             copy.Category = category;
             return copy;
         }
+        public string? GetMediaCategory(EditionMediaType mediaType) =>
+            ReadRouteSetting(mediaType == EditionMediaType.Ebook ? "ebookCategory" : "audiobookCategory");
+
+        public string? GetMediaDownloadPath(EditionMediaType mediaType) =>
+            ReadRouteSetting(mediaType == EditionMediaType.Ebook ? "ebookDownloadPath" : "audiobookDownloadPath");
+
+        private string? ReadRouteSetting(string name)
+        {
+            var value = Settings.GetValueOrDefault(name)?.ToString()?.Trim();
+            return string.IsNullOrEmpty(value) ? null : value;
+        }
+
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
         // Not mapped - for JSON serialization in API responses

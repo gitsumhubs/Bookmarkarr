@@ -10,10 +10,10 @@ namespace Bookmarkarr.Tests.Features.Infrastructure.Search;
 public sealed class EditionSearchServiceTests : BaseTests
 {
     [Fact]
-    public async Task EbookSearchUsesOwnProfileAndCategory_DespiteAudioDownloadAndUnmonitoredParent()
+    public async Task EbookSearchUsesOwnProfile_WithoutSendingItsDownloadCategoryToIndexers()
     {
         var search = new Mock<ISearchService>();
-        search.Setup(s => s.SearchIndexersWithOutcomeAsync(It.IsAny<string>(), "custom-ebooks", true, It.Is<SearchRequest>(r => r.ContentType == SearchContentType.Ebook), It.IsAny<IndexerProtocolFilter>()))
+        search.Setup(s => s.SearchIndexersWithOutcomeAsync(It.IsAny<string>(), null, true, It.Is<SearchRequest>(r => r.ContentType == SearchContentType.Ebook), It.IsAny<IndexerProtocolFilter>()))
             .ReturnsAsync(new IndexerSearchOutcome([new() { Id = "ebook-release", Title = "Example EPUB", Category = "Ebooks", Format = "EPUB", Quality = "EPUB", DownloadType = "Usenet", NzbUrl = "https://example.invalid/download.nzb" }], [], 1));
         var downloads = new Mock<IDownloadService>();
         downloads.Setup(s => s.SendToDownloadClientAsync(It.IsAny<SearchResult>(), null, It.IsAny<int?>(), SearchContentType.Ebook)).ReturnsAsync("ebook-download");
@@ -35,7 +35,7 @@ public sealed class EditionSearchServiceTests : BaseTests
     {
         var editionSearch = new Mock<IEditionSearchService>();
         editionSearch.Setup(s => s.SearchAndDownloadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new SearchAndDownloadResult());
-        Init(builder => builder.WithSingleton(editionSearch.Object));
+        await InitScheduledSearchAsync(editionSearch.Object);
         var profile = await _qualityProfileRepository.AddAsync(new QualityProfile { Name = "Ebooks", MediaType = EditionMediaType.Ebook });
         var book = await _audiobookRepository.AddAsync(new Audiobook { Title = "Ebook wanted", Monitored = false,
             Editions = [new() { MediaType = EditionMediaType.Ebook, Monitored = true, QualityProfileId = profile.Id }] });
@@ -188,7 +188,7 @@ public sealed class EditionSearchServiceTests : BaseTests
     {
         var editionSearch = new Mock<IEditionSearchService>();
         editionSearch.Setup(s => s.SearchAndDownloadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new SearchAndDownloadResult());
-        Init(builder => builder.WithSingleton(editionSearch.Object));
+        await InitScheduledSearchAsync(editionSearch.Object);
         var profile = await _qualityProfileRepository.AddAsync(new QualityProfile { Name = "Audio", MediaType = EditionMediaType.Audiobook });
         var waiting = await _audiobookRepository.AddAsync(new Audiobook { Title = "Still waiting",
             Editions = [new() { MediaType = EditionMediaType.Audiobook, Monitored = true, QualityProfileId = profile.Id, LastSearchTime = DateTime.UtcNow.AddHours(-10), SearchMisses = 3, NextSearchTime = DateTime.UtcNow.AddHours(14) }] });
@@ -199,6 +199,48 @@ public sealed class EditionSearchServiceTests : BaseTests
 
         editionSearch.Verify(s => s.SearchAndDownloadAsync(due.Editions[0].Id, It.IsAny<CancellationToken>()), Times.Once);
         editionSearch.Verify(s => s.SearchAndDownloadAsync(waiting.Editions[0].Id, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AQueuedUnmonitoredEditionSurvivesPauseAndAnIndexerRefusal()
+    {
+        var search = new Mock<IEditionSearchService>();
+        var next = DateTime.UtcNow.AddHours(2);
+        search.Setup(service => service.SearchAndDownloadAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SearchAndDownloadResult { RetrySearchUtc = next });
+        await InitScheduledSearchAsync(search.Object);
+        var settings = await _applicationSettingsRepository.SaveAsync(new ApplicationSettings
+        {
+            PauseAutomaticSearch = true,
+            UnmonitorImportedEditions = false
+        });
+        var book = await _audiobookRepository.AddAsync(new Audiobook
+        {
+            Title = "Explicit search",
+            Monitored = false,
+            Editions = [new() { MediaType = EditionMediaType.Ebook, Monitored = false,
+                RequestedSearchUtc = DateTime.UtcNow.AddMinutes(-1) }]
+        });
+        var editionId = book.Editions[0].Id;
+        var scopeFactory = _provider.GetRequiredService<IServiceScopeFactory>();
+        var logger = _provider.GetRequiredService<ILogger<AutomaticSearchProcessor>>();
+        await new AutomaticSearchProcessor(logger, scopeFactory).RunCycleAsync(default);
+        search.Verify(service => service.SearchAndDownloadAsync(editionId, It.IsAny<CancellationToken>()), Times.Never);
+        Assert.NotNull((await ReloadAsync(editionId)).RequestedSearchUtc);
+
+        settings.PauseAutomaticSearch = false;
+        await _applicationSettingsRepository.SaveAsync(settings);
+        await new AutomaticSearchProcessor(logger, scopeFactory).RunCycleAsync(default);
+        search.Verify(service => service.SearchAndDownloadAsync(editionId, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(next, (await ReloadAsync(editionId)).RequestedSearchUtc);
+    }
+
+    private async Task InitScheduledSearchAsync(IEditionSearchService search)
+    {
+        var options = new DbContextOptionsBuilder<BookmarkarrDbContext>()
+            .UseSqlite($"Data Source={Path.Combine(FileService.GetTempPath(), "edition-queue.db")}").Options;
+        Init(builder => builder.WithSingleton(search).WithScoped(_ => new BookmarkarrDbContext(options)));
+        await _provider.GetRequiredService<BookmarkarrDbContext>().Database.EnsureCreatedAsync();
     }
 
     [Fact]

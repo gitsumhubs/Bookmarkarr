@@ -317,6 +317,8 @@ namespace Bookmarkarr.Domain.Configuration
         /// </remarks>
         public bool UnmonitorImportedEditions { get; set; } = true;
 
+        public bool PauseAutomaticSearch { get; set; }
+
         /// <summary>
         /// Enable searching Amazon as part of intelligent searches.
         /// </summary>

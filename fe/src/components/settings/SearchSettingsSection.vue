@@ -68,6 +68,13 @@
       />
 
       <CheckboxCard
+        :modelValue="settings.pauseAutomaticSearch"
+        @update:modelValue="updatePauseAutomaticSearch"
+        title="Pause Automatic Search"
+        description="Keep queued searches and monitoring settings. Manual searches remain available."
+      />
+
+      <CheckboxCard
         :modelValue="settings.unmonitorImportedEditions"
         @update:modelValue="updateUnmonitorImportedEditions"
         title="Stop Monitoring Imported Books"
@@ -102,6 +109,10 @@ function updateField(field: keyof ApplicationSettings, value: unknown) {
 
 function updateEnableOpenLibrarySearch(value: boolean) {
   updateField('enableOpenLibrarySearch', value)
+}
+
+function updatePauseAutomaticSearch(value: boolean) {
+  updateField('pauseAutomaticSearch', value)
 }
 
 function updateUnmonitorImportedEditions(value: boolean) {

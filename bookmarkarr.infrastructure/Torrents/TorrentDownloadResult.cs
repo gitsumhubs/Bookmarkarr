@@ -15,13 +15,17 @@ namespace Bookmarkarr.Infrastructure.Torrents
         /// <summary>Sanitized explanation when neither torrent bytes nor a magnet could be obtained.</summary>
         public string? FailureReason { get; init; }
 
+        public bool Refused { get; init; }
+        public TimeSpan? RetryAfter { get; init; }
+
         public bool HasBytes => TorrentBytes != null && TorrentBytes.Length > 0;
         public bool HasMagnet => !string.IsNullOrEmpty(MagnetUri);
         public bool IsEmpty => !HasBytes && !HasMagnet;
 
         public static TorrentDownloadResult FromBytes(byte[] bytes) => new() { TorrentBytes = bytes };
         public static TorrentDownloadResult FromMagnet(string magnetUri) => new() { MagnetUri = magnetUri };
-        public static TorrentDownloadResult Failed(string reason) => new() { FailureReason = reason };
+        public static TorrentDownloadResult Failed(string reason, bool refused = false, TimeSpan? retryAfter = null) =>
+            new() { FailureReason = reason, Refused = refused, RetryAfter = retryAfter };
         public static TorrentDownloadResult Empty { get; } = Failed("Torrent metadata was not available.");
     }
 }

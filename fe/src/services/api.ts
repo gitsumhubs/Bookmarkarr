@@ -183,7 +183,7 @@ class ApiService {
       // Too many requests
       const body = await resp.json().catch(() => ({}))
       const retryAfter = body?.retryAfterSeconds ?? parseInt(resp.headers.get('Retry-After') || '0')
-      const err: ErrorWithStatus = new Error('Too many requests')
+      const err: ErrorWithStatus = new Error(typeof body?.detail === 'string' ? body.detail : 'Too many requests')
       err.status = 429
       err.retryAfter = retryAfter
       throw err
@@ -232,7 +232,7 @@ class ApiService {
             const body = await resp.json().catch(() => ({}))
             const retryAfter =
               body?.retryAfterSeconds ?? parseInt(resp.headers.get('Retry-After') || '0')
-            const err: ErrorWithStatus = new Error('Too many requests')
+            const err: ErrorWithStatus = new Error(typeof body?.detail === 'string' ? body.detail : 'Too many requests')
             err.status = 429
             err.retryAfter = retryAfter
             throw err

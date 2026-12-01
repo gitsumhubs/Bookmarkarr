@@ -22,13 +22,17 @@ public static class DownloadClientCategoryFilter
 {
     public static string? GetConfiguredCategory(DownloadClientConfiguration client)
     {
-        if (client?.Settings == null || !client.Settings.TryGetValue("category", out var categoryObj))
-        {
-            return null;
-        }
+        if (client == null) return null;
 
-        var category = categoryObj?.ToString()?.Trim();
-        return string.IsNullOrWhiteSpace(category) ? null : category;
+        var categories = new[]
+        {
+            client.Category,
+            client.GetMediaCategory(EditionMediaType.Audiobook),
+            client.GetMediaCategory(EditionMediaType.Ebook)
+        }.Where(category => !string.IsNullOrWhiteSpace(category)).Distinct(StringComparer.OrdinalIgnoreCase);
+
+        var joined = string.Join('|', categories);
+        return joined.Length == 0 ? null : joined;
     }
 
     public static bool Matches(string? configuredCategory, string? itemCategory)

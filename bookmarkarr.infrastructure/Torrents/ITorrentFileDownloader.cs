@@ -14,5 +14,8 @@ namespace Bookmarkarr.Infrastructure.Torrents
         /// Returns an empty result if the download fails.
         /// </summary>
         Task<TorrentDownloadResult> DownloadAsync(string torrentUrl, CancellationToken ct = default);
+
+        Task<TorrentDownloadResult> DownloadMeteredAsync(
+            string torrentUrl, Func<CancellationToken, Task> beforeRequest, CancellationToken ct = default);
     }
 }

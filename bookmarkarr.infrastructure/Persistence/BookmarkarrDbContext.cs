@@ -38,6 +38,7 @@ namespace Bookmarkarr.Infrastructure.Persistence
         /// Requests made to each indexer, so an hourly budget survives a restart. Pruned past the
         /// window; an unlimited indexer never writes here.
         /// </summary>
+        public DbSet<AudiobookBayAvailability> AudiobookBayAvailability { get; set; } = null!;
         public DbSet<IndexerQuotaUsage> IndexerQuotaUsages { get; set; } = null!;
         public DbSet<ApiConfiguration> ApiConfigurations { get; set; } = null!;
         public DbSet<DownloadClientConfiguration> DownloadClientConfigurations { get; set; } = null!;

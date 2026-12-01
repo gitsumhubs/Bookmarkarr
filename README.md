@@ -95,24 +95,18 @@ Direct Newznab/Torznab indexers work too.
 **3. AudiobookBay** (optional) — see below.
 
 **4. Add books** — search from **Add New**, or import a Goodreads shelf.
+When opted in, an edition search is queued in the database and survives restart.
+Pause the queue in **Settings → Search** while keeping the monitoring selections.
 
 ---
 
 ## AudiobookBay
 
-Stock Prowlarr doesn't ship the AudiobookBay definition, and the site 404s anything identifying as
-Prowlarr — so you need a fork that includes it and substitutes a user agent, such as
-[prowlarr-abb](https://github.com/BitlessByte0/prowlarr-abb). Add AudiobookBay there, test it, then
-import it into Bookmarkarr. It returns magnets, so you need a torrent-capable client.
-
-Prowlarr's compiled indexer also reads only the first page of results, capping every search at nine.
-**Settings → ABB Patch** replaces it with a paginated definition — three pages by default. To let
-Bookmarkarr install that itself, point the `/prowlarr-config` volume at Prowlarr's config folder (the
-one holding `config.xml`) and `docker compose up -d`. Without the mount the tab hands you the
-definition to copy in by hand and finishes the wiring itself.
-
-Full detail — the mount, manual install, apostrophe handling, the 404 — in
-**[docs/AUDIOBOOKBAY.md](docs/AUDIOBOOKBAY.md)**.
+AudioBook Bay is optional. Download its definition in **Settings → ABB Patch**,
+install and enable the custom entry in Prowlarr, then import or connect that
+existing entry in Bookmarkarr. The definition defaults to one page and carries
+release language. Bookmarkarr shares a request budget and a persistent cooldown
+across ABB entries. See **[AudioBook Bay setup and request limits](docs/AUDIOBOOKBAY.md)**.
 
 ---
 

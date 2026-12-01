@@ -267,6 +267,10 @@ export interface DownloadClientConfiguration {
 }
 
 export interface DownloadClientSettings {
+  audiobookCategory?: string
+  audiobookDownloadPath?: string
+  ebookCategory?: string
+  ebookDownloadPath?: string
   apiKey?: string
   urlBase?: string
   category?: string
@@ -391,6 +395,7 @@ export interface ApplicationSettings {
   enableOpenLibrarySearch?: boolean
   /** Stop monitoring an edition once it is imported and holds a file, so it stops being searched. */
   unmonitorImportedEditions?: boolean
+  pauseAutomaticSearch?: boolean
   defaultSearchRegion?: string
   defaultSearchLanguage?: string
 }

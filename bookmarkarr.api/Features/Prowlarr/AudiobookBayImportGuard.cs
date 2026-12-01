@@ -40,6 +40,15 @@ namespace Bookmarkarr.Api.Features.Prowlarr
                 AudiobookBayDefinition.CompiledImplementation,
                 StringComparison.OrdinalIgnoreCase);
 
+        public static bool IsCustomAudiobookBay(JsonElement element)
+        {
+            var definition = ReadString(element, "definitionName");
+            return string.Equals(ReadString(element, "implementation"), AudiobookBayDefinition.CardigannImplementation,
+                StringComparison.OrdinalIgnoreCase)
+                && (string.Equals(definition, AudiobookBayDefinition.DefinitionFileStem, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(definition, AudiobookBayDefinition.LegacyDefinitionFileStem, StringComparison.OrdinalIgnoreCase));
+        }
+
         /// <summary>
         /// True when an enabled Bookmarkarr indexer already searches the paginated definition.
         /// </summary>
@@ -66,11 +75,7 @@ namespace Bookmarkarr.Api.Features.Prowlarr
                     continue;
                 }
 
-                var isPaginatedDefinition =
-                    string.Equals(ReadString(element, "implementation"), AudiobookBayDefinition.CardigannImplementation, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(ReadString(element, "definitionName"), AudiobookBayDefinition.DefinitionFileStem, StringComparison.OrdinalIgnoreCase);
-
-                if (!isPaginatedDefinition)
+                if (!IsCustomAudiobookBay(element))
                 {
                     continue;
                 }

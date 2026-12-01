@@ -59,6 +59,7 @@ namespace Bookmarkarr.Api.Features.Indexers
             foreach (var indexer in indexers)
             {
                 var state = await _quotaService.GetStateAsync(indexer.Id, ct);
+                var cooldown = await _quotaService.GetCooldownAsync(indexer.Id, ct);
                 states.Add(new
                 {
                     indexerId = state.IndexerId,
@@ -70,7 +71,9 @@ namespace Bookmarkarr.Api.Features.Indexers
                     interactiveReserve = state.InteractiveReserve,
                     automaticRemaining = state.IsLimited ? state.AutomaticRemaining : (int?)null,
                     nextSlotUtc = state.NextSlotUtc,
-                    windowEndsUtc = state.WindowEndsUtc
+                    windowEndsUtc = state.WindowEndsUtc,
+                    unavailableUntilUtc = cooldown?.UntilUtc,
+                    unavailableReason = cooldown?.Reason
                 });
             }
 

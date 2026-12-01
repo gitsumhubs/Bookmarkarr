@@ -44,7 +44,7 @@ The application layer now delegates these infrastructure-shaped concerns through
 
 - EF Core update failures are translated by infrastructure into application-owned `PersistenceException` types before they leave persistence.
 - TagLibSharp ASIN writing is behind `IAudioTagWriter`, implemented by infrastructure.
-- ImageSharp cover probing is behind `ICoverImageProbe`, implemented by infrastructure.
+- Bounded cover-header probing is behind `ICoverImageProbe`, implemented by infrastructure.
 - HtmlAgilityPack text extraction and Audible author-page parsing are behind `IHtmlTextExtractor` and `IAudibleAuthorPageParser`, implemented by infrastructure.
 - Hosted services and SignalR hubs live in infrastructure. Application code publishes client events through `IHubBroadcaster` instead of referencing hubs or `IHubContext`.
 - HTTP request details are exposed to application services through `IRequestContextAccessor`, with ASP.NET Core adaptation handled outside application.

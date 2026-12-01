@@ -30,15 +30,21 @@ namespace Bookmarkarr.Api.Features.DownloadClients
         private readonly IConfigurationService _configurationService;
         private readonly IDownloadClientGateway _downloadClientGateway;
         private readonly ILogger<DownloadClientController> _logger;
+        private readonly IRootFolderService? _rootFolders;
+        private readonly IFileSystem? _fileSystem;
 
         public DownloadClientController(
             IConfigurationService configurationService,
             IDownloadClientGateway downloadClientGateway,
-            ILogger<DownloadClientController> logger)
+            ILogger<DownloadClientController> logger,
+            IRootFolderService? rootFolders = null,
+            IFileSystem? fileSystem = null)
         {
             _configurationService = configurationService;
             _downloadClientGateway = downloadClientGateway;
             _logger = logger;
+            _rootFolders = rootFolders;
+            _fileSystem = fileSystem;
         }
 
         /// <summary>
@@ -263,6 +269,21 @@ namespace Bookmarkarr.Api.Features.DownloadClients
                 }
 
                 var (success, message) = await _downloadClientGateway.TestConnectionAsync(config);
+                if (success && _rootFolders != null && _fileSystem != null)
+                {
+                    foreach (var mediaType in new[] { EditionMediaType.Audiobook, EditionMediaType.Ebook })
+                    {
+                        if (config.GetMediaCategory(mediaType) == null && config.GetMediaDownloadPath(mediaType) == null)
+                        {
+                            continue;
+                        }
+                        var root = await _rootFolders.GetDefaultAsync(mediaType);
+                        if (root == null || !_fileSystem.DirectoryExists(root.Path))
+                        {
+                            message += $" Configure an accessible default {mediaType} library root.";
+                        }
+                    }
+                }
                 var clientResponse = config;
                 if (HttpSecurityRequestUtils.ShouldRedactSecretsForCaller(HttpContext))
                 {

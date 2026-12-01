@@ -472,7 +472,17 @@ namespace Bookmarkarr.Api.Features.Search
                 _logger.LogInformation("SearchByApi returning {Count} results for apiId: {ApiId}", results.Count, apiId);
                 return Ok(results);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
+            catch (IndexerUnavailableException ex)
+        {
+            if (ex.RetryAfter is { } wait)
+            {
+                Response.Headers.RetryAfter = Math.Max(1, Math.Ceiling(wait.TotalSeconds))
+                    .ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+            return Problem(detail: ex.Message, title: "Indexer unavailable",
+                statusCode: ex.IsRateLimited ? StatusCodes.Status429TooManyRequests : StatusCodes.Status502BadGateway);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
             {
                 _logger.LogError(ex, "Error searching API {ApiId} for query: {Query}", apiId, query);
                 return StatusCode(500, "Internal server error");

@@ -74,7 +74,7 @@ namespace Bookmarkarr.Api.Features.Prowlarr
         private async Task RecordPatchStateAsync(
             int indexerId,
             string previousUrl,
-            int prowlarrIndexerId,
+            int? prowlarrIndexerId,
             string? definitionPath,
             int pages,
             string? definitionsDirectory,
@@ -282,99 +282,6 @@ namespace Bookmarkarr.Api.Features.Prowlarr
         }
 
         private sealed record ResolvedDirectory(string? Directory, bool FromOverride);
-
-        private async Task<bool> WaitForDefinitionAsync(string baseUrl, string apiKey, CancellationToken ct)
-        {
-            var deadline = DateTime.UtcNow + DefinitionReloadTimeout;
-
-            while (DateTime.UtcNow < deadline)
-            {
-                try
-                {
-                    using var schema = await GetJsonAsync($"{baseUrl}/api/v1/indexer/schema", apiKey, ct);
-                    if (schema != null && FindDefinitionSchema(schema.RootElement) != null)
-                    {
-                        return true;
-                    }
-                }
-                catch (Exception ex) when (IsTransportFailure(ex))
-                {
-                    _logger.LogDebug(ex, "Prowlarr schema poll failed; retrying");
-                }
-
-                await Task.Delay(DefinitionPollInterval, ct);
-            }
-
-            return false;
-        }
-
-        private async Task<int> CreateProwlarrIndexerAsync(string baseUrl, string apiKey, CancellationToken ct)
-        {
-            using var schema = await GetJsonAsync($"{baseUrl}/api/v1/indexer/schema", apiKey, ct)
-                ?? throw new InvalidOperationException("Prowlarr returned no indexer schema");
-
-            var definition = FindDefinitionSchema(schema.RootElement)
-                ?? throw new InvalidOperationException($"Prowlarr does not list '{AudiobookBayDefinition.IndexerName}'");
-
-            var payload = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(definition.GetRawText())
-                ?? throw new InvalidOperationException("Prowlarr returned an unreadable indexer schema");
-
-            payload["enable"] = JsonSerializer.SerializeToElement(true);
-            if (!payload.TryGetValue("appProfileId", out var profile) || profile.ValueKind != JsonValueKind.Number || profile.GetInt32() <= 0)
-            {
-                payload["appProfileId"] = JsonSerializer.SerializeToElement(1);
-            }
-
-            var body = JsonSerializer.Serialize(payload);
-            using var response = await SendAsync(
-                () =>
-                {
-                    var message = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/indexer")
-                    {
-                        Content = new StringContent(body, Encoding.UTF8, new MediaTypeHeaderValue("application/json"))
-                    };
-                    message.Headers.Add("X-Api-Key", apiKey);
-                    return message;
-                },
-                $"{baseUrl}/api/v1/indexer",
-                ct);
-
-            var created = await response.Content.ReadAsStringAsync(ct);
-            if (!response.IsSuccessStatusCode)
-            {
-                throw new InvalidOperationException($"Prowlarr returned {(int)response.StatusCode}: {LogRedaction.SanitizeText(created)}");
-            }
-
-            using var createdDoc = JsonDocument.Parse(created);
-            if (!createdDoc.RootElement.TryGetProperty("id", out var idProp) || idProp.ValueKind != JsonValueKind.Number)
-            {
-                throw new InvalidOperationException("Prowlarr created the indexer but returned no id");
-            }
-
-            return idProp.GetInt32();
-        }
-
-        private static JsonElement? FindDefinitionSchema(JsonElement root)
-        {
-            if (root.ValueKind != JsonValueKind.Array)
-            {
-                return null;
-            }
-
-            foreach (var element in root.EnumerateArray())
-            {
-                var name = element.TryGetProperty("name", out var nameProp) && nameProp.ValueKind == JsonValueKind.String
-                    ? nameProp.GetString()
-                    : null;
-
-                if (string.Equals(name, AudiobookBayDefinition.IndexerName, StringComparison.OrdinalIgnoreCase))
-                {
-                    return element;
-                }
-            }
-
-            return null;
-        }
 
         private async Task<JsonDocument?> GetJsonAsync(string url, string apiKey, CancellationToken ct)
         {

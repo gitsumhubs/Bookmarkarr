@@ -15,7 +15,7 @@ namespace Bookmarkarr.Infrastructure.Persistence.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.8");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.13");
 
             modelBuilder.Entity("Bookmarkarr.Domain.ActivityHistory.DownloadHistory", b =>
                 {
@@ -911,6 +911,9 @@ namespace Bookmarkarr.Infrastructure.Persistence.Migrations
                     b.Property<int?>("QualityProfileId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<DateTime?>("RequestedSearchUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<int?>("RootFolderId")
                         .HasColumnType("INTEGER");
 
@@ -1214,6 +1217,9 @@ namespace Bookmarkarr.Infrastructure.Persistence.Migrations
                     b.Property<string>("OutputPath")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("PauseAutomaticSearch")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("PollingIntervalSeconds")
                         .HasColumnType("INTEGER");
@@ -1675,6 +1681,27 @@ namespace Bookmarkarr.Infrastructure.Persistence.Migrations
                     b.HasIndex("Username");
 
                     b.ToTable("UserSessions");
+                });
+
+            modelBuilder.Entity("Bookmarkarr.Domain.Search.AudiobookBayAvailability", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ConsecutiveFailures")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LastFailureReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("UnavailableUntilUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AudiobookBayAvailability");
                 });
 
             modelBuilder.Entity("Bookmarkarr.Domain.Search.Indexer", b =>

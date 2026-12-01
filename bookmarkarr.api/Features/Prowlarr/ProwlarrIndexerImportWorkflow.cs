@@ -176,9 +176,6 @@ namespace Bookmarkarr.Api.Features.Prowlarr
             var skipped = 0;
             Dictionary<string, string>? tagMap = null;
 
-            // Prowlarr keeps its compiled AudioBook Bay alongside the patched definition, and both
-            // answer the import filter. Importing the compiled one behind an operator's back undoes
-            // the patch in practice: searches would fan out to an indexer capped at nine results.
             var audiobookBayIsPatched = AudiobookBayImportGuard.PatchedIndexerInUse(doc.RootElement, existingIndexers, baseUrl);
 
             if (!string.IsNullOrWhiteSpace(effectiveTagFilter))
@@ -205,7 +202,7 @@ namespace Bookmarkarr.Api.Features.Prowlarr
                 var categoryIds = ProwlarrIndexerPayloadParser.GetCategoryIds(element);
                 var prowlarrTags = ProwlarrIndexerPayloadParser.GetTagValues(element, tagMap);
                 var matchesImportFilter = string.IsNullOrWhiteSpace(effectiveTagFilter)
-                    ? categoryIds.Contains(3000) || categoryIds.Contains(3030)
+                    ? categoryIds.Any(category => category is 3000 or 3030 or 7000 or 7020)
                     : prowlarrTags.Any(tag => string.Equals(tag, effectiveTagFilter, StringComparison.OrdinalIgnoreCase));
 
                 if (!matchesImportFilter)
@@ -251,7 +248,7 @@ namespace Bookmarkarr.Api.Features.Prowlarr
                 }
 
                 var type = protocol.Equals("usenet", StringComparison.OrdinalIgnoreCase) ? "Usenet" : "Torrent";
-                var categories = string.Join(',', categoryIds.Where(c => c == 3000 || c == 3030).OrderBy(c => c));
+                var categories = string.Join(',', categoryIds.Where(c => c is 3000 or 3030 or 7000 or 7020).OrderBy(c => c));
 
                 var isEnabled = true;
                 if (element.TryGetProperty("enable", out var enableProp))
@@ -271,6 +268,10 @@ namespace Bookmarkarr.Api.Features.Prowlarr
                     Url = normalizedUrl,
                     ApiKey = string.IsNullOrWhiteSpace(effectiveApiKey) ? null : effectiveApiKey.Trim(),
                     Categories = categories,
+                    AdditionalSettings = AudiobookBayImportGuard.IsCompiledAudiobookBay(element)
+                        || AudiobookBayImportGuard.IsCustomAudiobookBay(element)
+                        ? AudiobookBayPolicy.MarkProvider(null)
+                        : null,
                     EnableRss = true,
                     EnableAutomaticSearch = true,
                     EnableInteractiveSearch = true,

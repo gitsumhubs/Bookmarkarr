@@ -77,12 +77,16 @@ public class IndexerSearchWorkflow
         IndexerProtocolFilter protocol = IndexerProtocolFilter.Any)
     {
         var enabled = await _indexerRepository.GetEnabledAsync(isAutomaticSearch);
-        var indexers = enabled.Where(indexer => protocol switch
-        {
-            IndexerProtocolFilter.Usenet => !IndexerProtocol.IsTorrent(indexer),
-            IndexerProtocolFilter.Torrent => IndexerProtocol.IsTorrent(indexer),
-            _ => true
-        }).ToList();
+        var indexers = enabled
+            .Where(indexer => request?.ContentType != SearchContentType.Ebook || !AudiobookBayPolicy.IsAudiobookBay(indexer))
+            .Where(indexer => protocol switch
+            {
+                IndexerProtocolFilter.Usenet => !IndexerProtocol.IsTorrent(indexer),
+                IndexerProtocolFilter.Torrent => IndexerProtocol.IsTorrent(indexer),
+                _ => true
+            })
+            .DistinctBy(indexer => AudiobookBayPolicy.IsAudiobookBay(indexer) ? 0 : indexer.Id)
+            .ToList();
         _logger.LogInformation("Searching {Count} enabled indexers for query: {Query}", indexers.Count, query);
 
         if (indexers.Count == 0)
@@ -98,8 +102,9 @@ public class IndexerSearchWorkflow
             return IndexerSearchOutcome.Empty;
         }
 
-        var unavailable = new System.Collections.Concurrent.ConcurrentBag<IndexerUnavailability>();
-        var searchTasks = indexers.Select(async indexer =>
+        var unavailable = new List<IndexerUnavailability>();
+        var results = new List<IndexerSearchResult>();
+        foreach (var indexer in indexers)
         {
             try
             {
@@ -112,7 +117,7 @@ public class IndexerSearchWorkflow
                     perIndexerRequest,
                     isAutomaticSearch ? IndexerQuotaPurpose.AutomaticSearch : IndexerQuotaPurpose.InteractiveSearch);
                 _logger.LogInformation("Found {Count} results from indexer {Name}", indexerResults.Count, indexer.Name);
-                return indexerResults;
+                results.AddRange(indexerResults);
             }
             catch (IndexerUnavailableException ex)
             {
@@ -125,21 +130,17 @@ public class IndexerSearchWorkflow
                     ex.Message,
                     ex.IsRateLimited ? " (rate limited)" : string.Empty);
                 unavailable.Add(new IndexerUnavailability(indexer.Name, ex.Message, ex.IsRateLimited, ex.RetryAfter));
-                return new List<IndexerSearchResult>();
             }
             catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
             {
                 _logger.LogError(ex, "Error searching indexer {Name} for query: {Query}", indexer.Name, query);
-                return new List<IndexerSearchResult>();
             }
-        }).ToList();
-
-        var results = (await Task.WhenAll(searchTasks)).SelectMany(found => found).ToList();
+        }
         _logger.LogInformation("Total {Count} results from all indexers for query: {Query}", results.Count, query);
 
         return new IndexerSearchOutcome(
             results.OrderByDescending(r => r.Seeders ?? 0).ThenByDescending(r => r.PublishedDate).ToList(),
-            unavailable.ToList(),
+            unavailable,
             indexers.Count);
     }
 
@@ -175,6 +176,9 @@ public class IndexerSearchWorkflow
         }
     }
 
+    public Task<List<IndexerSearchResult>> SearchIndexerOnceAsync(Indexer indexer, string query) =>
+        SearchIndexerAsync(indexer, query, request: new SearchRequest { ContentType = SearchContentType.Audiobook });
+
     public async Task<List<IndexerSearchResult>> SearchIndexerResultsAsync(
         string apiId,
         string query,
@@ -189,6 +193,11 @@ public class IndexerSearchWorkflow
             {
                 _logger.LogWarning("Indexer not found or disabled for apiId: {ApiId}", apiId);
                 return new List<IndexerSearchResult>();
+            }
+
+            if (request?.ContentType == SearchContentType.Ebook && AudiobookBayPolicy.IsAudiobookBay(indexer))
+            {
+                return [];
             }
 
             request = ApplyIndexerMamOptions(indexer, request);
@@ -224,6 +233,10 @@ public class IndexerSearchWorkflow
             }
 
             return [];
+        }
+        catch (IndexerUnavailableException)
+        {
+            throw;
         }
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
         {
@@ -334,7 +347,7 @@ public class IndexerSearchWorkflow
             }
 
             var providerResults = await provider.SearchAsync(indexer, query, category, request);
-            if (_quotaService != null && indexer.ConsecutiveFailures > 0)
+            if (_quotaService != null && (indexer.ConsecutiveFailures > 0 || AudiobookBayPolicy.IsAudiobookBay(indexer)))
             {
                 await _quotaService.RecordSuccessAsync(indexer.Id);
             }

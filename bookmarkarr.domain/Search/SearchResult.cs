@@ -179,6 +179,7 @@ namespace Bookmarkarr.Domain.Search
 
     public class SearchAndDownloadResult
     {
+        public DateTime? RetrySearchUtc { get; set; }
         public bool Success { get; set; }
         public string? Message { get; set; }
         public string? DownloadId { get; set; }

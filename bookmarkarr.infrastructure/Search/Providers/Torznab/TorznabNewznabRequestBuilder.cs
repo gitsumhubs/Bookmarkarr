@@ -47,14 +47,14 @@ internal static class TorznabNewznabRequestBuilder
             queryParams.Add($"apikey={Uri.EscapeDataString(indexer.ApiKey)}");
         }
 
-        // Add categories if specified
-        if (!string.IsNullOrEmpty(category))
+        var categories = ParseCategories(category);
+        if (categories.Length == 0)
         {
-            queryParams.Add($"cat={Uri.EscapeDataString(category)}");
+            categories = ParseCategories(indexer.Categories);
         }
-        else if (!string.IsNullOrEmpty(indexer.Categories))
+        if (categories.Length > 0)
         {
-            queryParams.Add($"cat={Uri.EscapeDataString(indexer.Categories)}");
+            queryParams.Add($"cat={Uri.EscapeDataString(string.Join(',', categories))}");
         }
 
         // Add limit
@@ -68,4 +68,12 @@ internal static class TorznabNewznabRequestBuilder
 
         return $"{url}{apiPath}?{string.Join("&", queryParams)}";
     }
+
+    private static string[] ParseCategories(string? categories) =>
+        (categories ?? string.Empty).Trim().Trim('[', ']')
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(value => value.Trim('"'))
+            .Where(value => int.TryParse(value, out var category) && category > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
 }

@@ -17,6 +17,7 @@
  */
 
 using Microsoft.Extensions.Logging;
+using Bookmarkarr.Application.Search.Parsing;
 
 namespace Bookmarkarr.Infrastructure.Search.Providers.Torznab;
 
@@ -58,7 +59,7 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
             var userAgent = $"Bookmarkarr/{version}";
             requestMessage.Headers.UserAgent.ParseAdd(userAgent);
 
-            var response = await _httpClient.SendAsync(requestMessage);
+            using var response = await _httpClient.SendAsync(requestMessage);
             if (!response.IsSuccessStatusCode)
             {
                 // Raising rather than returning nothing: an indexer that could not answer is not an
@@ -76,13 +77,17 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
                     indexer.Name,
                     $"{indexer.Name} returned {(int)response.StatusCode} {response.StatusCode}",
                     isRateLimited: rateLimited,
-                    retryAfter: response.Headers.RetryAfter?.Delta);
+                    retryAfter: IndexerRetryAfter.Read(response.Headers.RetryAfter));
             }
 
             var xmlContent = await response.Content.ReadAsStringAsync();
 
             // Parse Torznab/Newznab XML response
-            var results = await ParseTorznabResponseAsync(xmlContent, indexer);
+            var results = await ParseTorznabResponseAsync(xmlContent, indexer, IndexerRetryAfter.Read(response.Headers.RetryAfter));
+            if (results.Count == 0 && AudiobookBayPolicy.IsAudiobookBay(indexer))
+            {
+                await CheckBlockedProwlarrIndexerAsync(indexer);
+            }
 
             _logger.LogInformation("Indexer {Name} returned {Count} results", indexer.Name, results.Count);
             return results;
@@ -102,7 +107,7 @@ public partial class TorznabNewznabSearchProvider : IIndexerSearchProvider
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException && ex is not StackOverflowException)
         {
             _logger.LogError(ex, "Error searching Torznab/Newznab indexer {Name}", indexer.Name);
-            return new List<IndexerSearchResult>();
+            throw new IndexerUnavailableException(indexer.Name, $"{indexer.Name} could not complete the search.", innerException: ex);
         }
     }
 

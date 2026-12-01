@@ -59,9 +59,15 @@
           <button class="btn btn-secondary" :disabled="busy" @click="load">
             <PhArrowsClockwise /> Re-check
           </button>
+          <input
+            v-model="searchTestTitle"
+            class="form-input"
+            placeholder="Title to test"
+            aria-label="AudioBook Bay search test title"
+          />
           <button
             class="btn btn-secondary"
-            :disabled="busy || !diagnostics.prowlarrIndexerId"
+            :disabled="busy || !diagnostics.indexerId || !searchTestTitle.trim()"
             @click="runSearchTest"
           >
             <PhMagnifyingGlass /> {{ searching ? 'Searching…' : 'Run search test' }}
@@ -133,33 +139,6 @@
           </div>
         </section>
 
-        <!-- Apply -->
-        <section v-if="diagnostics.patchState === 'NotPatched'" class="panel">
-          <h4>Apply the patch</h4>
-          <p>
-            Reads {{ pages }} page(s) instead of one — up to
-            {{ pages * diagnostics.resultsPerPage }} results per search, from
-            {{ diagnostics.resultsPerPage }} today.
-          </p>
-          <div class="control-row">
-            <label for="abb-pages">Pages</label>
-            <select id="abb-pages" v-model.number="pages" class="form-input" :disabled="busy">
-              <option v-for="n in diagnostics.maximumPages" :key="n" :value="n">{{ n }}</option>
-            </select>
-            <button
-              class="btn btn-primary"
-              :disabled="busy || !diagnostics.canAutoApply"
-              @click="apply(false)"
-            >
-              {{ applying ? 'Applying…' : 'Apply patch' }}
-            </button>
-          </div>
-          <p v-if="!diagnostics.canAutoApply" class="hint">
-            Bookmarkarr cannot write to Prowlarr's definitions directory, so it cannot apply this
-            itself. Set the path below, or install the definition by hand.
-          </p>
-        </section>
-
         <!-- Revert -->
         <section v-if="diagnostics.patchState === 'Patched'" class="panel">
           <h4>Remove the patch</h4>
@@ -227,16 +206,23 @@
 
         <!-- Manual install -->
         <section class="panel">
-          <h4>Install by hand</h4>
+          <h4>Install in Prowlarr</h4>
           <p>
             Copy this into
             <code
               >&lt;prowlarr-config&gt;/Definitions/{{ diagnostics.customSubdirectory }}/{{
                 diagnostics.definitionFileName
               }}</code
-            >. Bookmarkarr does the rest over Prowlarr's API — waiting for the reload, creating the
-            indexer, and repointing itself.
+            >. Add and enable the custom indexer in Prowlarr, then connect it below or import
+            it from Settings → Indexers. One page is the default because every additional page
+            spends another request.
           </p>
+          <div class="control-row">
+            <label for="abb-pages">Pages</label>
+            <select id="abb-pages" v-model.number="pages" class="form-input" :disabled="busy">
+              <option v-for="n in diagnostics.maximumPages" :key="n" :value="n">{{ n }}</option>
+            </select>
+          </div>
           <div class="control-row">
             <button class="btn btn-secondary" :disabled="busy" @click="loadDefinition">
               {{ definitionText ? 'Refresh' : 'Show definition' }}
@@ -255,7 +241,7 @@
               :disabled="busy || diagnostics.patchState !== 'NotPatched'"
               @click="apply(true)"
             >
-              {{ wiring ? 'Wiring up…' : "I've installed it — wire it up" }}
+              {{ wiring ? 'Connecting…' : 'Connect existing indexer' }}
             </button>
           </div>
         </section>
@@ -305,7 +291,7 @@ const connectionApiKey = ref('')
 const hasSavedApiKey = ref(false)
 const connectionResult = ref<{ ok: boolean; message: string } | null>(null)
 
-const pages = ref(3)
+const pages = ref(1)
 const deleteDefinition = ref(false)
 const directoryInput = ref('')
 const directoryProbe = ref<AudiobookBayDirectoryProbe | null>(null)
@@ -441,7 +427,7 @@ const apply = async (alreadyInstalled: boolean) => {
       alreadyInstalled,
     )
     if (result.kind === 'success') {
-      toast.success('AudioBook Bay', `Patched: up to ${result.projectedResults} results per search`)
+      toast.success('AudioBook Bay', 'Connected to the existing AudioBook Bay indexer')
     } else {
       toast.error('AudioBook Bay', result.message || 'The patch could not be applied')
     }
@@ -489,10 +475,12 @@ const probeDirectory = async () => {
   }
 }
 
+const searchTestTitle = ref('')
+
 const runSearchTest = async () => {
   searching.value = true
   try {
-    searchProbe.value = await apiService.probeAudiobookBaySearch()
+    searchProbe.value = await apiService.probeAudiobookBaySearch(searchTestTitle.value.trim())
   } catch (error) {
     logger.error('AudioBook Bay search test failed', String(error))
     toast.error('AudioBook Bay', 'The search test could not run')
