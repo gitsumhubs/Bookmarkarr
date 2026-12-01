@@ -29,7 +29,9 @@ public static class DownloadClientCategoryFilter
             client.Category,
             client.GetMediaCategory(EditionMediaType.Audiobook),
             client.GetMediaCategory(EditionMediaType.Ebook)
-        }.Where(category => !string.IsNullOrWhiteSpace(category)).Distinct(StringComparer.OrdinalIgnoreCase);
+        }.Select(category => category?.Trim())
+            .Where(category => !string.IsNullOrWhiteSpace(category))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
 
         var joined = string.Join('|', categories);
         return joined.Length == 0 ? null : joined;

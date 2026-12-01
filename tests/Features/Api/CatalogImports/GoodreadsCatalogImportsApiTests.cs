@@ -149,33 +149,9 @@ public sealed class GoodreadsCatalogImportsApiTests : IClassFixture<BookmarkarrW
     }
 
     [Fact]
-    public async Task Commit_WithSearchAfterImportOptIn_SchedulesSearchesForAudiobookEditionsOnly()
+    public async Task Commit_WithSearchAfterImportOptIn_QueuesBothEditionsDurably()
     {
-        var searched = new System.Collections.Concurrent.ConcurrentBag<int>();
-        var firstSearch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var downloadServiceMock = new Mock<IEditionSearchService>();
-        downloadServiceMock
-            .Setup(service => service.SearchAndDownloadForBookAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .Callback<int, CancellationToken>((audiobookId, _) =>
-            {
-                searched.Add(audiobookId);
-                firstSearch.TrySetResult();
-            })
-            .ReturnsAsync(new SearchAndDownloadResult
-            {
-                Success = true,
-                Message = "Queued",
-                DownloadId = "gd-optin-1",
-                IndexerUsed = "Search"
-            });
-
-        using var factory = _factory.WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services =>
-            {
-                services.RemoveAll<IEditionSearchService>();
-                services.AddSingleton(downloadServiceMock.Object);
-            }));
-        using var client = factory.CreateClient();
+        using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-XSRF-TOKEN", await GetAntiforgeryTokenAsync(client));
         const string csv = "Book Id,Title,Author\r\n990101,Opt In Book,Opt In Author\r\n";
 
@@ -201,17 +177,14 @@ public sealed class GoodreadsCatalogImportsApiTests : IClassFixture<BookmarkarrW
         Assert.Equal(HttpStatusCode.OK, commit.StatusCode);
         using var summary = JsonDocument.Parse(await commit.Content.ReadAsStringAsync());
 
-        // Only the audiobook edition is searchable, so a both-formats row schedules one book.
-        Assert.Equal(1, summary.RootElement.GetProperty("searchesScheduled").GetInt32());
+        Assert.Equal(2, summary.RootElement.GetProperty("searchesScheduled").GetInt32());
 
-        // Scheduling is deliberately off the request thread, so wait for it to land.
-        var completed = await Task.WhenAny(firstSearch.Task, Task.Delay(TimeSpan.FromSeconds(10)));
-        Assert.Same(firstSearch.Task, completed);
-
-        using var scope = factory.Services.CreateScope();
+        using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<BookmarkarrDbContext>();
-        var imported = await db.Audiobooks.SingleAsync(book => book.GoodreadsId == "990101");
-        Assert.Equal([imported.Id], searched.Distinct().ToArray());
+        var imported = await db.Audiobooks.Include(book => book.Editions)
+            .SingleAsync(book => book.GoodreadsId == "990101");
+        Assert.Equal(2, imported.Editions.Count);
+        Assert.All(imported.Editions, edition => Assert.NotNull(edition.RequestedSearchUtc));
     }
 
     [Fact]

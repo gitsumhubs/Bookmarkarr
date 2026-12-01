@@ -88,10 +88,12 @@ namespace Bookmarkarr.Tests.Features.Domain.Search
         }
 
         [Fact]
-        public void ABudgetSomebodySet_IsLeftAlone_IncludingZero()
+        public void AudioBookBayAlwaysHasABoundedBudget()
         {
             Assert.Equal(20, AudiobookBayPolicy.EffectiveRequestsPerHour(new Indexer { Name = "AudioBook Bay", RequestsPerHour = 20 }));
-            Assert.Equal(0, AudiobookBayPolicy.EffectiveRequestsPerHour(new Indexer { Name = "AudioBook Bay", RequestsPerHour = 0 }));
+            Assert.Equal(60, AudiobookBayPolicy.EffectiveRequestsPerHour(new Indexer { Name = "AudioBook Bay", RequestsPerHour = 0 }));
+            Assert.Equal(60, AudiobookBayPolicy.EffectiveRequestsPerHour(new Indexer { Name = "AudioBook Bay", RequestsPerHour = 500 }));
+            Assert.Equal(0, AudiobookBayPolicy.EffectiveRequestsPerHour(new Indexer { Name = "Geek", RequestsPerHour = 0 }));
             Assert.Null(AudiobookBayPolicy.EffectiveRequestsPerHour(new Indexer { Name = "Geek" }));
         }
     }
