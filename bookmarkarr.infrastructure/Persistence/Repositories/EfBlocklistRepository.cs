@@ -21,11 +21,16 @@ namespace Bookmarkarr.Infrastructure.Persistence.Repositories
 {
     public class EfBlocklistRepository(BookmarkarrDbContext db) : IBlocklistRepository
     {
-        public async Task<List<BlocklistEntry>> GetAllAsync(CancellationToken ct = default) =>
-            await db.BlocklistEntries
-                .AsNoTracking()
-                .OrderByDescending(entry => entry.UpdatedAt)
-                .ToListAsync(ct);
+        public async Task<List<BlocklistEntry>> GetAllAsync(CancellationToken ct = default)
+        {
+            var rows = await (from entry in db.BlocklistEntries.AsNoTracking()
+                              join book in db.Audiobooks on entry.AudiobookId equals book.Id into books
+                              from book in books.DefaultIfEmpty()
+                              orderby entry.UpdatedAt descending
+                              select new { Entry = entry, BookTitle = book.Title }).ToListAsync(ct);
+            foreach (var row in rows) row.Entry.BookTitle = row.BookTitle;
+            return rows.Select(row => row.Entry).ToList();
+        }
 
         public async Task<List<BlocklistEntry>> GetByAudiobookIdAsync(int audiobookId, CancellationToken ct = default) =>
             await db.BlocklistEntries

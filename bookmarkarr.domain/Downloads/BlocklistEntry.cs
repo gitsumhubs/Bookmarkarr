@@ -41,6 +41,9 @@ namespace Bookmarkarr.Domain.Downloads
         /// <summary>Book this release was grabbed for. A blocklist is per-book, never global.</summary>
         public int? AudiobookId { get; set; }
 
+        [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+        public string? BookTitle { get; set; }
+
         /// <summary>Edition the grab targeted, when the download recorded one.</summary>
         public int? EditionId { get; set; }
 

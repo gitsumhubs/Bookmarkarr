@@ -72,7 +72,7 @@
             </td>
             <td class="col-book">
               <RouterLink v-if="entry.audiobookId" :to="`/audiobooks/${entry.audiobookId}`" class="book-link">
-                {{ bookTitle(entry.audiobookId) }}
+                {{ bookTitle(entry) }}
               </RouterLink>
               <span v-else class="muted">—</span>
             </td>
@@ -135,7 +135,6 @@ import { EmptyState, LoadingState } from '@/components/base'
 import type { BlocklistEntry } from '@/types'
 
 const entries = ref<BlocklistEntry[]>([])
-const bookTitles = ref<Map<number, string>>(new Map())
 const loading = ref(false)
 const filterText = ref('')
 const removing = ref<Set<number>>(new Set())
@@ -152,7 +151,7 @@ const sortableColumns: Array<{ key: BlocklistSortKey; label: string; class: stri
 
 const { toggleSort, directionFor, sortItems } = useTableSort<BlocklistEntry, BlocklistSortKey>({
   title: (entry) => entry.title,
-  book: (entry) => (entry.audiobookId ? bookTitle(entry.audiobookId) : null),
+  book: (entry) => (entry.audiobookId ? bookTitle(entry) : null),
   source: (entry) => entry.source,
   failures: (entry) => entry.failureCount,
   date: (entry) => entry.createdAt,
@@ -184,8 +183,8 @@ const filtered = computed(() => {
   return sortItems(matches)
 })
 
-function bookTitle(audiobookId: number): string {
-  return bookTitles.value.get(audiobookId) ?? `Book ${audiobookId}`
+function bookTitle(entry: BlocklistEntry): string {
+  return entry.bookTitle ?? `Book ${entry.audiobookId}`
 }
 
 function formatDate(value: string): string {
@@ -198,21 +197,6 @@ async function load() {
   loading.value = true
   try {
     entries.value = await apiService.getBlocklist()
-
-    // Titles are resolved separately so the blocklist endpoint stays a thin read of its own
-    // table; only the books actually referenced are fetched.
-    const ids = [...new Set(entries.value.map((entry) => entry.audiobookId).filter(Boolean))]
-    await Promise.all(
-      (ids as number[]).map(async (id) => {
-        if (bookTitles.value.has(id)) return
-        try {
-          const book = await apiService.getAudiobook(id)
-          if (book?.title) bookTitles.value.set(id, book.title)
-        } catch {
-          // A deleted book should not stop the rest of the list rendering.
-        }
-      }),
-    )
   } catch (error) {
     errorTracking.captureException(error as Error, {
       component: 'BlocklistView',

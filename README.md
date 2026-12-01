@@ -161,6 +161,9 @@ stop being monitored. See [0.1.46 behaviour changes](docs/RELEASES.md#0146-behav
 - Strict server-side filtering, so ebook searches never surface audiobooks
 - Prowlarr (including AudiobookBay), direct Newznab/Torznab, NZBGet, SABnzbd, qBittorrent, RDT Client
 - Automatic searching and manual release selection for each media edition
+- **Wanted → Search All** queues eligible audiobook and ebook editions in one request.
+  You can close the tab while the server works. Reopen Wanted to see pending searches
+  and the last outcome. Pausing automatic search retains queued requests.
 - Live Wanted status — Queued, Downloading, Import Pending, Import Blocked
 - A search ladder from precise to broad, so a book held under an awkward title is still found
 - **Grab as collection** — a box set lands as many books rather than merging into one

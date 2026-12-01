@@ -29,6 +29,41 @@ public sealed class EditionWorkflowTests : IAsyncLifetime
         db.Audiobooks.Add(book); await db.SaveChangesAsync(); return book;
     }
     [Fact]
+    public async Task WantedBatchOnlyQueuesEligibleEditionsOnce()
+    {
+        var book = await Book();
+        var ebook = book.Editions.Single(e => e.MediaType == EditionMediaType.Ebook);
+        ebook.QualityProfile = new QualityProfile { Name = "Books", MediaType = EditionMediaType.Ebook };
+        book.Editions[0].Status = EditionWantedStatus.Imported;
+        await db.SaveChangesAsync();
+        var controller = Controller();
+        int[] ids = [ebook.Id, ebook.Id, book.Editions[0].Id];
+        await controller.QueueWanted(ids, default);
+        var first = await db.BookEditions.AsNoTracking().SingleAsync(e => e.Id == ebook.Id);
+        Assert.NotNull(first.RequestedSearchUtc);
+        await controller.QueueWanted(ids, default);
+        db.ChangeTracker.Clear();
+        Assert.Equal(first.RequestedSearchUtc, (await db.BookEditions.FindAsync(ebook.Id))!.RequestedSearchUtc);
+        Assert.Null((await db.BookEditions.FindAsync(ids[2]))!.RequestedSearchUtc);
+        var snapshot = Assert.IsType<OkObjectResult>(await controller.Wanted(default));
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(snapshot.Value);
+        var editions = Assert.Single(json.EnumerateArray()).GetProperty("Editions");
+        Assert.Equal(ebook.Id, Assert.Single(editions.EnumerateArray()).GetProperty("Id").GetInt32());
+    }
+
+    [Fact]
+    public async Task BlocklistDisplaysAvailableTitlesAndRetainsOrphanedEntries()
+    {
+        var book = await Book();
+        db.BlocklistEntries.AddRange(new BlocklistEntry { AudiobookId = book.Id, Title = "Release" },
+            new BlocklistEntry { Title = "Other release" });
+        await db.SaveChangesAsync();
+        var entries = await new EfBlocklistRepository(db).GetAllAsync();
+        Assert.Equal(book.Title, entries.Single(entry => entry.AudiobookId == book.Id).BookTitle);
+        Assert.Null(entries.Single(entry => entry.AudiobookId == null).BookTitle);
+    }
+
+    [Fact]
     public async Task IndividualAndBulkMonitoringPreserveBookDirectoryAndSibling()
     {
         var book = await Book(); var audio = book.Editions.Single(e => e.MediaType == EditionMediaType.Audiobook);

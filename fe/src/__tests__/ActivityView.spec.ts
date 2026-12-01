@@ -126,6 +126,22 @@ describe('ActivityView', () => {
     vi.restoreAllMocks()
   })
 
+  it('never subscribes or starts polling after leaving during startup', async () => {
+    mockSignalR()
+    mockApi()
+    mockConfigurationStore()
+    mockLibraryStore()
+    let finish!: () => void
+    mockDownloadsStore({ loadDownloads: () => new Promise<void>(resolve => { finish = resolve }) })
+    const wrapper = await mountActivityView()
+    wrapper.unmount()
+    finish()
+    await flushPromises()
+    const { signalRService } = await import('@/services/signalr')
+    expect(signalRService.onQueueUpdate).not.toHaveBeenCalled()
+    expect(setInterval).not.toHaveBeenCalledWith(expect.any(Function), 60000)
+  })
+
   it('includes completed external downloads from the downloads store in the unified list', async () => {
     mockSignalR()
     mockApi()

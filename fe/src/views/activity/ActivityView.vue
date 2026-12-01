@@ -358,6 +358,7 @@ const itemToRemove = ref<QueueItem | null>(null)
 const removing = ref(false)
 const showClearModal = ref(false)
 const clearing = ref(false)
+let disposed = false
 let unsubscribeQueue: (() => void) | null = null
 const fixImportDownloadId = ref<string | null>(null)
 
@@ -912,9 +913,9 @@ onMounted(async () => {
     window.addEventListener('resize', handleViewportResize, { passive: true })
   }
 
-  await downloadsStore.loadDownloads()
-  await configStore.loadApplicationSettings()
+  await Promise.all([downloadsStore.loadDownloads(), configStore.loadApplicationSettings()])
 
+  if (disposed) return
   unsubscribeQueue = signalRService.onQueueUpdate((updatedQueue) => {
     applyQueueSnapshot(updatedQueue)
   })
@@ -922,6 +923,7 @@ onMounted(async () => {
   await refreshQueue()
   await syncActivityLayout()
 
+  if (disposed) return
   let refreshInProgress = false
   queueRefreshInterval = setInterval(async () => {
     if (document.hidden || refreshInProgress) return
@@ -940,6 +942,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  disposed = true
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', handleViewportResize)
   }

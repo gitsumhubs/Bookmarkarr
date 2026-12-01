@@ -674,9 +674,6 @@ class ApiService {
     )
     let results = Array.isArray(resp) ? resp : (resp?.results ?? [])
 
-    // If this is a series-based advanced search, apply additional client-side
-    // filtering for non-author inputs (title/isbn/asin) and wait for images
-    // to be cached before returning results so the UI doesn't flash placeholders.
     const isSeriesSearch = !!params.series
     if (isSeriesSearch) {
       try {
@@ -704,63 +701,10 @@ class ApiService {
           )
         }
 
-        // Wait for images to be cached (timeout after 10s) before returning.
-        try {
-          await this.waitForImagesCached(results, 10000)
-        } catch {}
       } catch {}
     }
 
     return results
-  }
-
-  // Attempt to fetch each result's image to ensure the backend has cached it.
-  // Returns when all images succeed or the overall timeout elapses.
-  private async waitForImagesCached(
-    results: SearchResult[],
-    overallTimeoutMs: number = 10000,
-  ): Promise<void> {
-    if (!results || results.length === 0) return
-    const asins = results.map((r) => (r.asin || '').toString()).filter(Boolean)
-    if (asins.length === 0) return
-
-    const start = Date.now()
-    const perFetchTimeout = 5000
-
-    const fetchWithTimeout = async (url: string, timeoutMs: number) => {
-      const controller = new AbortController()
-      const id = setTimeout(() => controller.abort(), timeoutMs)
-      try {
-        const resp = await fetch(url, {
-          method: 'GET',
-          credentials: 'include',
-          signal: controller.signal,
-        })
-        clearTimeout(id)
-        return resp.ok
-      } catch {
-        clearTimeout(id)
-        return false
-      }
-    }
-
-    const checks = asins.map(async (asin) => {
-      const url = `${EFFECTIVE_API_BASE}/images/${encodeURIComponent(asin)}`
-      // Try repeatedly until per-fetch timeout or overall timeout
-      const deadline = Date.now() + Math.min(perFetchTimeout, overallTimeoutMs)
-      while (Date.now() < deadline && Date.now() - start < overallTimeoutMs) {
-        const ok = await fetchWithTimeout(url, 2000)
-        if (ok) return
-        // small backoff
-        await new Promise((r) => setTimeout(r, 300))
-      }
-    })
-
-    // Wait for all checks to complete or until overall timeout
-    await Promise.race([
-      Promise.all(checks),
-      new Promise<void>((res) => setTimeout(res, overallTimeoutMs)),
-    ])
   }
 
   // Downloads API
@@ -1211,6 +1155,14 @@ class ApiService {
   // Library API
   async getLibrary(): Promise<Audiobook[]> {
     return this.request<Audiobook[]>('/library')
+  }
+
+  async getWanted(): Promise<Audiobook[]> {
+    return this.request('/books/wanted')
+  }
+
+  async queueWanted(editionIds: number[]): Promise<{ queued: number }> {
+    return this.request('/books/wanted/search', { method: 'POST', body: JSON.stringify(editionIds) })
   }
 
   async searchBookEdition(

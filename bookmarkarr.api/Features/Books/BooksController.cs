@@ -10,6 +10,45 @@ namespace Bookmarkarr.Api.Features.Books;
 [Tags("Books and Editions")]
 public sealed class BooksController(BookmarkarrDbContext db, ISearchService searchService) : ControllerBase
 {
+    private static readonly EditionWantedStatus[] WantedStatuses =
+    [
+        EditionWantedStatus.Missing, EditionWantedStatus.Queued, EditionWantedStatus.Downloading,
+        EditionWantedStatus.UpgradeAvailable, EditionWantedStatus.ImportBlocked, EditionWantedStatus.Failed
+    ];
+
+    [HttpGet("wanted")]
+    public async Task<IActionResult> Wanted(CancellationToken ct)
+    {
+        var rows = await db.Audiobooks.AsNoTracking()
+            .Where(b => b.Editions.Any(e => e.Monitored && WantedStatuses.Contains(e.Status))
+                || (!b.Editions.Any() && b.Monitored && string.IsNullOrWhiteSpace(b.FilePath) && !b.Files!.Any()))
+            .OrderBy(b => b.Title).ThenBy(b => b.Id)
+            .Select(b => new
+            {
+                b.Id, b.Title, b.Authors, b.Series, b.SeriesNumber, b.Asin, b.ImageUrl,
+                b.DisableFileRenamingOverride, b.Quality, b.QualityProfileId, b.Monitored, Wanted = true,
+                Editions = b.Editions.Where(e => e.Monitored && WantedStatuses.Contains(e.Status))
+                    .OrderBy(e => e.MediaType).Select(e => new
+                    {
+                        e.Id, e.MediaType, e.Monitored, e.Status, Wanted = true, e.QualityProfileId,
+                        e.LastSearchTime, e.LastSearchOutcome, e.NextSearchTime, e.RequestedSearchUtc
+                    }).ToList()
+            }).ToListAsync(ct);
+        return Ok(rows);
+    }
+
+    [HttpPost("wanted/search")]
+    public async Task<IActionResult> QueueWanted([FromBody] int[] editionIds, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var queued = await db.BookEditions
+            .Where(e => editionIds.Contains(e.Id) && e.Monitored && e.RequestedSearchUtc == null
+                && WantedStatuses.Contains(e.Status) && e.Status != EditionWantedStatus.ImportBlocked
+                && e.QualityProfileId != null)
+            .ExecuteUpdateAsync(update => update.SetProperty(e => e.RequestedSearchUtc, now), ct);
+        return Ok(new { queued });
+    }
+
     [HttpGet]
     public async Task<ActionResult<List<BookDto>>> List(
         [FromQuery] EditionMediaType? mediaType = null, [FromQuery] bool? wanted = null,
@@ -19,18 +58,16 @@ public sealed class BooksController(BookmarkarrDbContext db, ISearchService sear
         if (page < 1 || pageSize < 1 || pageSize > 500 || page > int.MaxValue / pageSize)
             return BadRequest(new { error = "Use page >= 1 and pageSize between 1 and 500." });
         var books = db.Audiobooks.AsNoTracking().AsQueryable();
-        var wantedStatuses = new[] { EditionWantedStatus.Missing, EditionWantedStatus.Queued, EditionWantedStatus.Downloading,
-            EditionWantedStatus.UpgradeAvailable, EditionWantedStatus.ImportBlocked, EditionWantedStatus.Failed };
         if (mediaType.HasValue || wanted.HasValue)
             books = books.Where(b => b.Editions.Any(e => (!mediaType.HasValue || e.MediaType == mediaType.Value)
-                && (!wanted.HasValue || (e.Monitored && wantedStatuses.Contains(e.Status)) == wanted.Value)));
+                && (!wanted.HasValue || (e.Monitored && WantedStatuses.Contains(e.Status)) == wanted.Value)));
         if (!string.IsNullOrWhiteSpace(query)) books = books.Where(b => b.Title != null && b.Title.Contains(query));
         var total = await books.CountAsync(ct);
         var items = await books.OrderBy(b => b.Title).ThenBy(b => b.Id).Skip((page - 1) * pageSize).Take(pageSize)
             .Select(b => new BookDto(b.Id, b.Title ?? "", b.Authors ?? new List<string>(), b.GoodreadsId,
                 b.Isbn ?? new List<string>(), b.ImageUrl, b.PublishedDate, b.Series,
                 b.Editions.OrderBy(e => e.MediaType).Select(e => new BookEditionDto(e.Id, e.MediaType, e.Monitored,
-                    e.UpgradeAllowed, e.Status, e.Monitored && wantedStatuses.Contains(e.Status), e.QualityProfileId, e.RootFolderId,
+                    e.UpgradeAllowed, e.Status, e.Monitored && WantedStatuses.Contains(e.Status), e.QualityProfileId, e.RootFolderId,
                     e.RootPath, e.DownloadCategory, e.LastSearchTime,
                     includeFiles ? e.Files.Select(f => new EditionFileDto(f.Id, f.Path, f.Extension, f.Size)).ToList() : new List<EditionFileDto>(),
                     e.LastSearchOutcome, e.NextSearchTime)).ToList()))

@@ -23,31 +23,31 @@ import type { Audiobook } from '@/types'
 import { errorTracking } from '@/services/errorTracking'
 import { buildApiPath } from '@/services/apiBase'
 
+export function normalizeLibraryImageUrl(book: Audiobook): Audiobook {
+  const current = (book.imageUrl || '').trim()
+  const isMissing = current.length === 0
+  const isPlaceholder =
+    current === '/placeholder.svg' ||
+    current === 'placeholder.svg' ||
+    current.endsWith('/placeholder.svg') ||
+    current.includes('/placeholder.svg?')
+
+  if ((isMissing || isPlaceholder) && book.asin) {
+    return {
+      ...book,
+      imageUrl: buildApiPath(`/images/${encodeURIComponent(book.asin)}`),
+    }
+  }
+
+  return book
+}
+
 export const useLibraryStore = defineStore('library', () => {
   const audiobooks = ref<Audiobook[]>([])
   const loading = ref(false)
   const error = ref<string | null>(null)
   const selectedIds = ref<Set<number>>(new Set())
   let inFlightFetch: Promise<void> | null = null
-
-  function normalizeLibraryImageUrl(book: Audiobook): Audiobook {
-    const current = (book.imageUrl || '').trim()
-    const isMissing = current.length === 0
-    const isPlaceholder =
-      current === '/placeholder.svg' ||
-      current === 'placeholder.svg' ||
-      current.endsWith('/placeholder.svg') ||
-      current.includes('/placeholder.svg?')
-
-    if ((isMissing || isPlaceholder) && book.asin) {
-      return {
-        ...book,
-        imageUrl: buildApiPath(`/images/${encodeURIComponent(book.asin)}`),
-      }
-    }
-
-    return book
-  }
 
   async function fetchLibrary() {
     if (inFlightFetch) {

@@ -15,9 +15,10 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
 import { describe, it, beforeEach, expect, vi } from 'vitest'
+import { apiService } from '@/services/api'
 import WantedView from '@/views/content/WantedView.vue'
 import { useLibraryStore } from '@/stores/library'
 import { useDownloadsStore } from '@/stores/downloads'
@@ -26,6 +27,9 @@ import { API_BASE_PATH } from '@/services/apiBase'
 // Mock api service ensureImageCached and getImageUrl (and other helpers used by stores)
 vi.mock('@/services/api', () => ({
   apiService: {
+    queueWanted: vi.fn(async () => ({ queued: 1 })),
+    searchAndDownloadEdition: vi.fn(async () => ({ success: false, message: "No matches" })),
+    getWanted: vi.fn(async () => useLibraryStore().audiobooks),
     getImageUrl: vi.fn((url: string) => url || 'https://via.placeholder.com/300x450?text=No+Image'),
     getQualityProfiles: vi.fn(async () => []),
   },
@@ -54,6 +58,47 @@ describe('WantedView image recache behavior', () => {
     )
   })
 
+  it('shows a retry after an initial failure and retains rows during a refresh', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useDownloadsStore().loadDownloads = vi.fn(async () => undefined)
+    vi.mocked(apiService.getWanted).mockRejectedValueOnce(new Error('Unavailable'))
+    const wrapper = mount(WantedView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+    vi.mocked(apiService.getWanted).mockResolvedValueOnce([{ id: 1, title: 'Example', monitored: true }])
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    const row = wrapper.get('.wanted-row').element
+    let finish!: () => void
+    vi.mocked(apiService.getWanted).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve([]) }))
+    const refresh = (wrapper.vm as unknown as { refreshWantedData: () => Promise<void> }).refreshWantedData()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.wanted-row').element).toBe(row)
+    wrapper.unmount()
+    finish()
+    await refresh
+  })
+
+  it('submits one batch and keeps an ebook eligible after a search miss', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useDownloadsStore().loadDownloads = vi.fn(async () => undefined)
+    useLibraryStore().audiobooks = [{ id: 1, title: 'Example', editions: [
+      { id: 11, mediaType: 'Ebook', status: 'Missing', wanted: true, monitored: true, qualityProfileId: 3 },
+      { id: 12, mediaType: 'Audiobook', status: 'ImportBlocked', wanted: true, monitored: true, qualityProfileId: 2 },
+    ] }]
+    const wrapper = mount(WantedView, { global: { plugins: [pinia] } })
+    await flushPromises()
+    await wrapper.get('[aria-label="Automatic Search"]').trigger('click')
+    await flushPromises()
+    expect(apiService.searchAndDownloadEdition).toHaveBeenCalledWith(11)
+    await wrapper.get('.wanted-actions .btn-primary').trigger('click')
+    await flushPromises()
+    expect(apiService.queueWanted).toHaveBeenCalledExactlyOnceWith([11])
+    wrapper.unmount()
+  })
+
   it('calls ensureImageCached for visible wanted items on mount', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
@@ -65,8 +110,6 @@ describe('WantedView image recache behavior', () => {
       { id: 2, title: 'Book 2', monitored: true, files: [], imageUrl: `${imageBasePath}/ASIN2` },
     ] as unknown as ReturnType<typeof useLibraryStore>['audiobooks']
 
-    // Prevent fetchLibrary from running during mount
-    store.fetchLibrary = vi.fn(async () => undefined)
     const downloadsStore = useDownloadsStore()
     downloadsStore.loadDownloads = vi.fn(async () => undefined)
 
@@ -92,7 +135,6 @@ describe('WantedView image recache behavior', () => {
       { id: 101, title: 'Pending Book', monitored: true, files: [] },
       { id: 202, title: 'Blocked Book', monitored: true, files: [] },
     ] as unknown as ReturnType<typeof useLibraryStore>['audiobooks']
-    libraryStore.fetchLibrary = vi.fn(async () => undefined)
 
     const downloadsStore = useDownloadsStore()
     downloadsStore.downloads = [
@@ -145,7 +187,6 @@ describe('WantedView image recache behavior', () => {
     libraryStore.audiobooks = [
       { id: 203, title: 'Missing Source Book', monitored: true, files: [] },
     ] as unknown as ReturnType<typeof useLibraryStore>['audiobooks']
-    libraryStore.fetchLibrary = vi.fn(async () => undefined)
 
     const downloadsStore = useDownloadsStore()
     downloadsStore.downloads = [
@@ -199,7 +240,6 @@ describe('WantedView image recache behavior', () => {
       monitored: true,
       files: [],
     })) as unknown as ReturnType<typeof useLibraryStore>['audiobooks']
-    libraryStore.fetchLibrary = vi.fn(async () => undefined)
 
     const wrapper = mount(WantedView, { global: { plugins: [pinia] } })
     await new Promise((resolve) => setTimeout(resolve, 10))
@@ -231,7 +271,6 @@ describe('WantedView image recache behavior', () => {
         ],
       },
     ] as unknown as ReturnType<typeof useLibraryStore>['audiobooks']
-    libraryStore.fetchLibrary = vi.fn(async () => undefined)
 
     const downloadsStore = useDownloadsStore()
     downloadsStore.loadDownloads = vi.fn(async () => undefined)
@@ -266,7 +305,6 @@ describe('WantedView image recache behavior', () => {
         ],
       },
     ] as unknown as ReturnType<typeof useLibraryStore>['audiobooks']
-    libraryStore.fetchLibrary = vi.fn(async () => undefined)
 
     const downloadsStore = useDownloadsStore()
     downloadsStore.loadDownloads = vi.fn(async () => undefined)
@@ -314,7 +352,6 @@ describe('WantedView image recache behavior', () => {
         ],
       },
     ] as unknown as ReturnType<typeof useLibraryStore>['audiobooks']
-    libraryStore.fetchLibrary = vi.fn(async () => undefined)
 
     const downloadsStore = useDownloadsStore()
     downloadsStore.loadDownloads = vi.fn(async () => undefined)
@@ -366,7 +403,6 @@ describe('WantedView image recache behavior', () => {
         ],
       },
     ] as unknown as ReturnType<typeof useLibraryStore>['audiobooks']
-    libraryStore.fetchLibrary = vi.fn(async () => undefined)
 
     const downloadsStore = useDownloadsStore()
     downloadsStore.loadDownloads = vi.fn(async () => undefined)

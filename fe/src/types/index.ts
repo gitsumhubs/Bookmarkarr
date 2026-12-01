@@ -667,7 +667,8 @@ export interface Audiobook {
     id: number
     mediaType: EditionMediaType
     monitored: boolean
-    status: 'Unmonitored' | 'Missing' | 'Queued' | 'Downloading' | 'Imported' | 'UpgradeAvailable'
+    status: 'Unmonitored' | 'Missing' | 'Queued' | 'Downloading' | 'Imported' | 'UpgradeAvailable' | 'ImportBlocked' | 'Failed'
+    requestedSearchUtc?: string
     wanted: boolean
     qualityProfileId?: number
     rootFolderId?: number
@@ -1228,6 +1229,7 @@ export interface GoodreadsCommitSummary {
 
 /** A release automatic search will no longer pick for a given book. */
 export interface BlocklistEntry {
+  bookTitle?: string | null
   id: number
   audiobookId?: number | null
   editionId?: number | null

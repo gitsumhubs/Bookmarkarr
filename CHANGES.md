@@ -1,5 +1,19 @@
 # Changes
 
+## 2026-12-01 15:48 EST — codex — Speed up Wanted, series search and Blocklist
+
+Wanted previously polled the whole library and removed the table during refresh.
+It now reads a filtered snapshot and keeps visible rows available. Search All
+moved from a per-tab loop to the existing persistent edition queue, with pending
+counts and retry feedback for both formats. Wanted and Activity release polling
+resources when the user leaves during loading.
+
+Series search now returns metadata immediately, leaving cover loading to the
+results view. Blocklist now retrieves book titles in its list query, replacing a
+book-detail request for every distinct book. Source rollback is the preceding
+commit. This change requires no database migration.
+The public Compose file points directly to the published image.
+
 ## 2026-12-01 — codex — Meter ABB traffic and simplify edition setup
 
 ABB moved from per-indexer accounting to a shared rolling request budget and

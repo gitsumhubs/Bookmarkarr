@@ -37,8 +37,9 @@
         </div>
         <button
           class="btn btn-primary"
+          title="Queue monitored editions with a quality profile that need a search"
           @click="searchMissing"
-          :disabled="categorizedWanted.missing.length === 0"
+          :disabled="submittingBatch || eligibleEditionIds.length === 0"
         >
           <PhRobot />
           Search All
@@ -50,8 +51,13 @@
       </div>
     </div>
 
+    <p v-if="batchMessage" role="status">{{ batchMessage }}</p>
+    <p v-if="pendingCount" role="status">
+      {{ pendingCount }} edition{{ pendingCount === 1 ? '' : 's' }} awaiting search{{ configurationStore.applicationSettings?.pauseAutomaticSearch ? ' (paused)' : '' }}.
+    </p>
+    <div v-if="loadError" role="alert">{{ loadError }} <button @click="refreshWantedData">Retry</button></div>
     <!-- Loading State -->
-    <LoadingState v-if="loading" message="Loading wanted audiobooks..." />
+    <LoadingState v-if="!hasSnapshot && !loadError" message="Loading wanted editions..." />
 
     <!-- Wanted Table -->
     <div
@@ -180,7 +186,7 @@
                 <button
                   class="btn-icon"
                   @click="searchAudiobook(item)"
-                  :disabled="searching[item.wantedKey]"
+                  :disabled="searching[item.wantedKey] || !!item.wantedEdition?.requestedSearchUtc"
                   v-tooltip="'Automatic Search'"
                   aria-label="Automatic Search"
                 >
@@ -212,12 +218,12 @@
 
     <!-- Empty State -->
     <EmptyState
-      v-else
-      :title="filterText ? 'No Matching Audiobooks' : 'No Wanted Audiobooks'"
+      v-else-if="hasSnapshot"
+      :title="filterText ? 'No Matching Editions' : 'No Wanted Editions'"
       :message="
         filterText
-          ? 'No wanted audiobooks match your filter.'
-          : 'All your monitored audiobooks have files!'
+          ? 'No wanted editions match your filter.'
+          : 'There are no monitored editions on the wanted list.'
       "
     >
       <template #icon>
@@ -245,9 +251,11 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
-import { useLibraryStore } from '@/stores/library'
+import { normalizeLibraryImageUrl } from '@/stores/library'
 import { useConfigurationStore } from '@/stores/configuration'
 import { apiService } from '@/services/api'
+import { onConnected } from '@/services/signalrEvents'
+import { signalRService } from '@/services/signalr'
 import { errorTracking } from '@/services/errorTracking'
 import { handleImageError } from '@/utils/imageFallback'
 import ManualSearchModal from '@/components/domain/search/ManualSearchModal.vue'
@@ -279,31 +287,43 @@ import { getPlaceholderUrl } from '@/utils/placeholder'
 
 const downloadsStore = useDownloadsStore()
 const { getProtectedImageSrc } = useProtectedImages()
-const libraryStore = useLibraryStore()
+const wantedBooks = ref<Audiobook[]>([])
+const hasSnapshot = ref(false)
+const loadError = ref('')
+const batchMessage = ref('')
+const submittingBatch = ref(false)
+let disposed = false
+const unsubscribe: Array<() => void> = []
 const configurationStore = useConfigurationStore()
 const renameSaving = ref<Record<string, boolean>>({})
 
-/**
- * Which rows are wanted comes from the library, which only SignalR pushes keep current — so if
- * that connection drops the page silently freezes with no indication. This interval is the
- * fallback that makes it recover on its own, mirroring what Activity already does.
- */
 const WANTED_REFRESH_MS = 15000
 let wantedRefreshTimer: ReturnType<typeof setInterval> | null = null
-let wantedRefreshInFlight = false
+let wantedRefreshInFlight: Promise<[void, void]> | null = null
 
-async function refreshWantedData() {
-  // Skipped rather than queued: a slow library fetch must not stack up requests behind it.
-  if (wantedRefreshInFlight) return
-  wantedRefreshInFlight = true
+async function loadWantedSnapshot() {
   try {
-    await Promise.all([downloadsStore.loadDownloads(), libraryStore.fetchLibrary()])
-  } catch (error) {
-    // A failed refresh is not worth surfacing — the next tick retries.
-    logger.debug('[WantedView] background refresh failed', error)
-  } finally {
-    wantedRefreshInFlight = false
+    const books = await apiService.getWanted()
+    if (disposed) return
+    wantedBooks.value = books.map(normalizeLibraryImageUrl)
+    hasSnapshot.value = true
+    loadError.value = ''
+  } catch {
+    if (!disposed) loadError.value = 'Could not refresh wanted editions.'
   }
+}
+
+function refreshWantedData() {
+  if (disposed) return
+  wantedRefreshInFlight ??= Promise.all([downloadsStore.loadDownloads(), loadWantedSnapshot()])
+    .finally(() => { wantedRefreshInFlight = null })
+  return wantedRefreshInFlight
+}
+
+// A mutation may finish during a poll that already read the previous state.
+async function refreshAfterChange() {
+  await wantedRefreshInFlight
+  await refreshWantedData()
 }
 
 function startWantedRefresh() {
@@ -371,7 +391,7 @@ async function toggleRenameOverride(item: WantedItem, checked: boolean) {
   renameSaving.value = { ...renameSaving.value, [item.wantedKey]: true }
   try {
     await apiService.setFileRenamingOverride(item.id, value)
-    item.disableFileRenamingOverride = value
+    await refreshAfterChange()
   } catch (error) {
     errorTracking.captureException(error as Error, {
       component: 'WantedView',
@@ -445,9 +465,9 @@ const getQualityProfileForAudiobook = (audiobook: WantedItem) => {
   return profile || null
 }
 
-const loading = computed(() => libraryStore.loading)
 const searching = ref<Record<string, boolean>>({})
 const searchResults = ref<Record<string, string>>({})
+const feedbackTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const showManualSearchModal = ref(false)
 const selectedAudiobook = ref<Audiobook | null>(null)
 const selectedEdition = ref<NonNullable<Audiobook['editions']>[number]>()
@@ -469,21 +489,25 @@ onMounted(async () => {
     window.addEventListener('resize', handleViewportResize, { passive: true })
   }
 
-  // Unconditional: the stores are app-lifetime, so a guard on "already has rows" meant arriving
-  // at Wanted after using the app elsewhere rendered whatever was last cached.
-  await Promise.all([downloadsStore.loadDownloads(), libraryStore.fetchLibrary()])
-  await configurationStore.loadQualityProfiles()
-  await configurationStore.loadApplicationSettings()
-
-  startWantedRefresh()
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', handleVisibilityChange)
+  const refreshVisible = () => {
+    if (!document.hidden) void refreshWantedData()
   }
-
+  unsubscribe.push(
+    onConnected(refreshVisible),
+    signalRService.onAudiobookUpdate(refreshVisible),
+    signalRService.onFilesRemoved(refreshVisible),
+  )
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+  if (!document.hidden) startWantedRefresh()
+  await Promise.all([refreshWantedData(), configurationStore.loadQualityProfiles(), configurationStore.loadApplicationSettings()])
+  if (disposed) return
   await syncWantedLayout()
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  unsubscribe.forEach(stop => stop())
+  feedbackTimers.forEach(timer => clearTimeout(timer))
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', handleViewportResize)
   }
@@ -495,7 +519,7 @@ onBeforeUnmount(() => {
 
 // Expand unified books into independent wanted editions.
 const wantedAudiobooks = computed<WantedItem[]>(() => {
-  return libraryStore.audiobooks.flatMap((audiobook) => {
+  return wantedBooks.value.flatMap((audiobook) => {
     if (audiobook.editions?.length) {
       return audiobook.editions
         .filter((edition) => edition.wanted)
@@ -515,16 +539,14 @@ const wantedAudiobooks = computed<WantedItem[]>(() => {
   })
 })
 
-// Categorize wanted audiobooks by their current search state
-const categorizedWanted = computed(() => {
-  const all = wantedAudiobooks.value
-  const missingItems = all.filter((a) => !searching.value[a.wantedKey] && !searchResults.value[a.wantedKey])
+const pendingCount = computed(() => wantedAudiobooks.value.filter(item => item.wantedEdition?.requestedSearchUtc).length)
 
-  return {
-    all,
-    missing: missingItems,
-  }
-})
+const eligibleEditionIds = computed(() => wantedAudiobooks.value.flatMap(item => {
+  const edition = item.wantedEdition
+  if (!edition?.qualityProfileId || edition.requestedSearchUtc || searching.value[item.wantedKey]
+      || edition.status === 'ImportBlocked' || hasActiveDownload(item)) return []
+  return [edition.id]
+}))
 
 type WantedSortKey = 'title' | 'author' | 'series' | 'quality' | 'status'
 
@@ -662,6 +684,12 @@ const downloadsByBook = computed(() => {
   return map
 })
 
+const wantedEditionCounts = computed(() => {
+  const counts = new Map<number, number>()
+  for (const row of wantedAudiobooks.value) counts.set(row.id, (counts.get(row.id) ?? 0) + 1)
+  return counts
+})
+
 function itemKey(item: Pick<WantedItem, 'id'> & Partial<Pick<WantedItem, 'wantedKey'>>): string {
   return item.wantedKey ?? `book-${item.id}`
 }
@@ -687,8 +715,7 @@ function getDownloadForItem(item: WantedItem): Download | undefined {
 
   // Untargeted record: attribute it to the only wanted edition, else the audiobook one,
   // which is what pre-edition downloads always were.
-  const siblings = wantedAudiobooks.value.filter((candidate) => candidate.id === item.id)
-  if (siblings.length === 1) return byBook
+  if (wantedEditionCounts.value.get(item.id) === 1) return byBook
   return item.wantedEdition?.mediaType === 'Audiobook' ? byBook : undefined
 }
 
@@ -710,9 +737,6 @@ function getStatusClass(item: WantedItem): string {
   if (searching.value[itemKey(item)]) {
     return 'searching'
   }
-  if (searchResults.value[itemKey(item)] && searchResults.value[itemKey(item)] !== 'Searching...') {
-    return 'failed'
-  }
   return 'missing'
 }
 
@@ -732,11 +756,9 @@ function getStatusText(item: WantedItem): string {
   if (persisted) {
     return persisted
   }
+  if (item.wantedEdition?.requestedSearchUtc) return 'Search queued'
   if (searching.value[itemKey(item)]) {
     return 'Searching'
-  }
-  if (searchResults.value[itemKey(item)] && searchResults.value[itemKey(item)] !== 'Searching...') {
-    return 'Failed'
   }
   return 'Missing'
 }
@@ -754,11 +776,16 @@ function usePersistedActiveStatus(item: WantedItem): string | undefined {
 }
 
 const searchMissing = async () => {
-  logger.debug('Automatic search for all missing audiobooks')
-
-  for (const audiobook of categorizedWanted.value.missing) {
-    await searchAudiobook(audiobook)
-    await new Promise((resolve) => setTimeout(resolve, 1000))
+  if (submittingBatch.value || !eligibleEditionIds.value.length) return
+  submittingBatch.value = true
+  try {
+    const { queued } = await apiService.queueWanted(eligibleEditionIds.value)
+    batchMessage.value = queued ? `Queued ${queued} edition${queued === 1 ? '' : 's'} for search.` : 'No additional editions needed queuing.'
+    await refreshAfterChange()
+  } catch {
+    batchMessage.value = 'Could not queue wanted editions. Try again.'
+  } finally {
+    submittingBatch.value = false
   }
 }
 
@@ -778,7 +805,7 @@ function closeManualImport() {
 
 async function handleImported(result: { imported: number }) {
   logger.debug('Manual import completed, imported:', result.imported)
-  await libraryStore.fetchLibrary()
+  await refreshAfterChange()
   closeManualImport()
 }
 
@@ -791,12 +818,7 @@ function closeManualSearch() {
 function handleDownloaded(result: SearchResult) {
   logger.debug('Downloaded:', result)
   setTimeout(async () => {
-    try {
-      await downloadsStore.loadDownloads()
-    } catch (e) {
-      logger.warn('Failed to refresh downloads after manual download:', e)
-    }
-    await libraryStore.fetchLibrary()
+    await refreshAfterChange()
     closeManualSearch()
   }, 2000)
 }
@@ -816,44 +838,16 @@ const lastSearchTitle = (item: WantedItem): string => {
 const searchAudiobook = async (item: WantedItem) => {
   logger.debug('Searching wanted edition:', item.title, item.wantedEdition?.mediaType)
 
+  clearTimeout(feedbackTimers.get(item.wantedKey))
   searching.value[item.wantedKey] = true
   searchResults.value[item.wantedKey] = 'Searching...'
 
   try {
-    if (item.wantedEdition?.mediaType === 'Ebook') {
-      const result = await apiService.searchAndDownloadEdition(item.wantedEdition.id)
-      searchResults.value[item.wantedKey] = result.message
-      await downloadsStore.loadDownloads()
-      await libraryStore.fetchLibrary()
-      delete searching.value[item.wantedKey]
-      return
-    }
-    const result = await apiService.searchAndDownload(item.id)
-
-    if (result.success) {
-      searchResults.value[item.wantedKey] = result.indexerUsed
-        ? `Found on ${result.indexerUsed}, downloading...`
-        : 'Found, downloading...'
-
-      setTimeout(async () => {
-        try {
-          await downloadsStore.loadDownloads()
-        } catch (e) {
-          logger.warn('Failed to refresh downloads after search:', e)
-        }
-        await libraryStore.fetchLibrary()
-        delete searching.value[item.wantedKey]
-        delete searchResults.value[item.wantedKey]
-      }, 2000)
-    } else {
-      searchResults.value[item.wantedKey] = result.message || 'No matches found'
-      // The reason is stored on the edition; reload so it stays on the row after this clears.
-      void libraryStore.fetchLibrary()
-      setTimeout(() => {
-        delete searching.value[item.wantedKey]
-        delete searchResults.value[item.wantedKey]
-      }, 5000)
-    }
+    const result = item.wantedEdition
+      ? await apiService.searchAndDownloadEdition(item.wantedEdition.id)
+      : await apiService.searchAndDownload(item.id)
+    searchResults.value[item.wantedKey] = result.message || (result.success ? 'Download submitted' : 'No matches found')
+    await refreshAfterChange()
   } catch (err) {
     errorTracking.captureException(err as Error, {
       component: 'WantedView',
@@ -861,10 +855,14 @@ const searchAudiobook = async (item: WantedItem) => {
       metadata: { itemId: item.id },
     })
     searchResults.value[item.wantedKey] = 'Search failed'
-    setTimeout(() => {
-      delete searching.value[item.wantedKey]
-      delete searchResults.value[item.wantedKey]
-    }, 5000)
+  } finally {
+    delete searching.value[item.wantedKey]
+    if (!disposed) {
+      feedbackTimers.set(item.wantedKey, setTimeout(() => {
+        delete searchResults.value[item.wantedKey]
+        feedbackTimers.delete(item.wantedKey)
+      }, 5000))
+    }
   }
 }
 
@@ -874,7 +872,7 @@ const markAsSkipped = async (item: WantedItem) => {
   try {
     if (item.wantedEdition) await apiService.updateBookEdition(item.wantedEdition.id, { monitored: false })
     else await apiService.updateAudiobook(item.id, { monitored: false })
-    await libraryStore.fetchLibrary()
+    await refreshAfterChange()
   } catch (err) {
     logger.error('Failed to unmonitor audiobook:', err)
   }

@@ -23,6 +23,15 @@ describe('ApiService advancedSearch', () => {
     vi.unstubAllGlobals()
   })
 
+  it('returns series metadata without fetching cover images', async () => {
+    const results = [{ title: 'Example', asin: 'BOOK' }]
+    const fetchMock = vi.fn(async () => Response.json({ results }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { apiService } = await vi.importActual<typeof import('@/services/api')>('@/services/api')
+    expect(await apiService.advancedSearch({ series: 'Example' })).toEqual(results)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('omits author when asin is provided', async () => {
     vi.resetModules()
 
