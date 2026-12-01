@@ -16,7 +16,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { computed, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
@@ -268,6 +268,32 @@ describe('App.vue activity badge', () => {
     // With zero active downloads and two queue items, activityCount should reflect the queue
     expect(vm.activityCount).toBe(2)
   }, 20000)
+
+  it('skips full library hydration when a cold navigation resolves to Wanted', async () => {
+    const getLibrary = vi.fn(async () => [])
+    vi.doMock('@/services/api', () => ({ apiService: {
+      getQueue: async () => [],
+      getServiceHealth: async () => ({ version: '0.0.0' }),
+      getStartupConfig: async () => ({ authenticationRequired: false }),
+      getLibrary,
+    } }))
+    const { default: AppComponent } = await import('@/App.vue')
+    const history = createMemoryHistory()
+    history.push('/wanted')
+    const router = createRouter({
+      history, routes: [{ path: '/wanted', name: 'wanted', component: { template: '<div />' } }],
+    })
+    let finish!: () => void
+    router.beforeResolve(() => new Promise<void>(resolve => { finish = resolve }))
+    wrapper = mount(AppComponent, {
+      global: { stubs: ['RouterLink', 'RouterView'], plugins: [createPinia(), router] },
+    })
+    await flushPromises()
+    finish()
+    await router.isReady()
+    await flushPromises()
+    expect(getLibrary).not.toHaveBeenCalled()
+  })
 
   it('derives wantedCount from the hydrated library store without polling timers', async () => {
     const setIntervalSpy = vi.spyOn(window, 'setInterval')

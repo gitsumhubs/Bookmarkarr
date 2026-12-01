@@ -1003,8 +1003,9 @@ let unsubscribeFilesRemoved: (() => void) | null = null
 let unsubscribeSignalRConnected: (() => void) | null = null
 
 const syncLibrarySnapshot = async () => {
-  if (route.name === 'wanted') return
   try {
+    await router.isReady()
+    if (route.name === 'wanted') return
     await libraryStore.fetchLibrary()
   } catch (err) {
     logger.error('Failed to sync library snapshot:', err)

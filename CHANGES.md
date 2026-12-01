@@ -7,7 +7,8 @@ It now reads a filtered snapshot and keeps visible rows available. Search All
 moved from a per-tab loop to the existing persistent edition queue, with pending
 counts and retry feedback for both formats. Wanted and Activity release polling
 resources when the user leaves during loading. The Wanted sidebar badge shares
-the filtered snapshot, and the manual import dialog loads on first use.
+the filtered snapshot after initial navigation resolves, and the manual import
+dialog loads on first use.
 
 Series search now returns metadata immediately, leaving cover loading to the
 results view. Blocklist now retrieves book titles in its list query, replacing a
